@@ -28,12 +28,12 @@ Create one small stdlib-only helper (`ipaddress`, `socket`, `argparse`, `sys`, `
 2. **Resolve hostnames safely** (if non-literal input is given):
    - Use `socket.getaddrinfo(host, None, family=socket.AF_INET)` and validate **every** returned IPv4 address.
    - If resolution fails or returns no IPv4 addresses, **refuse and exit non-zero**.
-3. **Strict private-network + allowlist checks (`ipaddress.ip_address`):**
+3. **Strict private-network checks (`ipaddress.ip_address`):**
    - Reject **all** non-private / public addresses (`not addr.is_private` or `addr.is_global`).
-   - Also reject multicast (`is_multicast`), unspecified (`0.0.0.0`, `is_unspecified`), broadcast (`255.255.255.255`), and link-local (`169.254.0.0/16`) unless explicitly allowed.
-   - Check against user-specified **allowed test network / IP(s)** (`allowed_test_networks` in `phase2/config.json`, e.g., `["172.16.12.190/32"]` or `["192.168.43.0/24"]`):
-     - If `allowed_test_networks` is configured (non-empty), refuse any IP not inside those networks **even if it is RFC1918 private**!
-     - If `allowed_test_networks` is empty/unset, still require RFC1918 private (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`) or loopback (`127.0.0.0/8`) — never allow public IPs! (Or even stricter: fail closed if user asks for strict allowlist-only mode.)
+   - Also reject multicast (`is_multicast`), unspecified (`0.0.0.0`, `is_unspecified`), broadcast (`255.255.255.255`), and link-local (`169.254.0.0/16`).
+   - Because the user switches between **different mobile hotspots** (changing the PC's private IP each time), default mode allows RFC1918 private networks (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`) and loopback (`127.0.0.0/8`) while **always refusing public IPs**.
+   - Support an **optional** `allowed_test_networks` allowlist in `phase2/config.json` (empty by default for hotspot flexibility; if populated, e.g., `["192.168.43.0/24"]`, also refuses private IPs outside that list).
+   - Always print the validated target IP before running so the user can visually confirm they targeted the right hotspot device.
 4. **Clear failure message & exit code:**
    - Print `[SAFETY BLOCK] Refusing to run: target '<target>' ...` to `stderr` and `sys.exit(2)` before creating any socket or sending any packet / HTTP request / ping subprocess.
 5. **Command-line consistency across all 6 attack scripts:**
@@ -57,6 +57,6 @@ Create one small stdlib-only helper (`ipaddress`, `socket`, `argparse`, `sys`, `
   - **Allows** the exact user-specified private IP/subnet.
 - Run each of the 6 scripts with `--target 8.8.8.8` and confirm each exits immediately with code `2` and `[SAFETY BLOCK]` before opening any connection.
 
-## Open Items / Dependencies
-- **Required from user before implementing Task 4:** exact private test network IP or CIDR subnet(s) to allowlist (see `phase2/user action.md`).
-- **Optional user decision:** `ids/attack/icmp_flood_test.py` on Windows uses `ping -n 30 -w 500` (~1 packet/s), which is slower than `ICMP_FLOOD_THRESHOLD = 20 / 3.0s`. Confirm whether to keep as-is or discuss a faster controlled sender for ICMP testing.
+## Decisions Confirmed by User
+- **Dynamic hotspot IPs:** Because the user connects the PC through different mobile hotspots (IP changes across sessions), allow RFC1918 private networks + loopback by default via `--target <ip>`, **always block all public/non-private IPs**, and support an optional `allowed_test_networks` lock in `phase2/config.json`.
+- **Optional open item:** `ids/attack/icmp_flood_test.py` on Windows uses `ping -n 30 -w 500` (~1 packet/s), which is slower than `ICMP_FLOOD_THRESHOLD = 20 / 3.0s`. Confirm whether to keep as-is or discuss a faster controlled sender for ICMP testing.

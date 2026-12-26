@@ -33,7 +33,7 @@ Build `phase2/eval_cicids.py` to evaluate the **exact same saved `StandardScaler
   - `Tuesday-WorkingHours.pcap_ISCX.csv`
   - `Wednesday-workingHours.pcap_ISCX.csv`
 - **Important caveat:** Note that `Destination Port` is NOT in `cols_to_drop`, whereas `Dst Port` is — confirm during implementation that the resulting 78 columns match `ids/app.py`'s `feature_columns` list and report any mismatch (do not silently ignore).
-- **Important note on data leakage / train-test split:** We do not have the original training script (`ids/src/train.py` is not confirmed to exist/contain split metadata). Document in `cicids_metrics.json` / summary that offline eval covers the provided CSVs as-is (do not claim unseen test-set performance unless the user provides a held-out split).
+- **Pretrained model provenance (confirmed by user):** The two-stage 1D-CNN models (`cnn1d_binary.pth`, `cnn1d_attacks_only.pth`), `scaler.pkl`, `label_encoder_attacks.pkl`, and `ids/app.py` were downloaded from an external **Hugging Face repository**; exact training hyperparameters and train/test split indices are unknown. **IEEE paper disclosure required:** report CICIDS2017 offline metrics as evaluation on the full provided CSVs using the external pretrained weights (do **not** claim performance on a verified unseen test split).
 
 ## Outputs
 - `phase2/eval_cicids.py`
@@ -81,5 +81,7 @@ Build `phase2/eval_cicids.py` to evaluate the **exact same saved `StandardScaler
   - Spot-check 3–5 rows against `ids/app.py`'s preprocessing/model logic for identical probabilities/predictions.
 - Do **not** run full evaluation silently unless requested, or let the user run the full command (takes several minutes on CPU for ~2.8M rows) and record exact command in `phase2/README.md`.
 
-## Open Items / Dependencies
-- User decision needed (see `phase2/user action.md`): confirm CICIDS2017 CSV directory (`ids/data/` vs. external path) and whether to treat `Web Attack` dash/replacement encoding via explicit documented mapping vs. raw string match.
+## Decisions Confirmed by User
+- Normalize `Web Attack` label encoding variants (dash / `\x96` / `\ufffd`) explicitly and log every normalization rule in `cicids_metrics.json` (still report any truly unmapped labels without silently dropping them).
+- Run offline evaluation via **terminal (`eval_cicids.py`)**, not through the web frontend.
+- Still to confirm when starting Task 2: default `--data-path` (`ids/data/` has all 8 `*.pcap_ISCX.csv` files).
