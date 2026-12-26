@@ -1,0 +1,31 @@
+Context: This project (AI-NIDS) has a Python ids engine, a Flask ML service (POST /predict, port 5001), a Node/Mongo backend, a React dashboard, and attack simulation scripts for PortScan, BruteForce, HTTP DoS, TCP flood, UDP flood and ICMP flood. I am writing an IEEE paper and need real, reproducible evaluation data. Only PortScan has been tested so far.
+
+Create a folder called phase2/ in the project root. All new outputs go there. Do not modify existing project code except in Task 1. Never edit raw result files after they are written.
+
+TASK 1: Inventory and config
+- Find every detector threshold, window size, flow timeout and confidence cutoff in the code.
+- Move them into one config file (phase2/config.json or the project's existing config) without changing their current default values.
+- Write phase2/SETTINGS.md listing each setting, its value, the file where it lives, and a plain-language explanation of how each of the six detectors counts packets.
+- List any place where the code behaves differently from this description: "six sliding-window detectors; behavioural detection overrides the CNN label; the exported record keeps both the CNN prediction and the final attack type."
+
+TASK 2: CICIDS2017 offline evaluation
+- Write phase2/eval_cicids.py. It loads CICIDS2017 CSV files from a path I provide, applies the same saved scaler and the two-stage CNN used by the ML service, and saves true labels and predictions to phase2/results/cicids_predictions.csv.
+- Compute accuracy, per-class precision/recall/F1, macro-F1 and a confusion matrix, using scikit-learn. Save them as phase2/results/cicids_metrics.json and a confusion matrix PNG.
+- Report any labels that cannot be mapped to the model's classes. Do not drop them silently.
+
+TASK 3: Live attack test tooling
+- Write phase2/run_log.csv with columns: run_id, attack, attacker_ip, target_ip, start_time, end_time, notes. I will fill it in manually for each run.
+- Write phase2/analyze_live.py. It reads the daily flow CSV exports plus run_log.csv, labels flows from the attacker IP inside each run's time window as ground truth, and compares three configurations: CNN only, behavioural only, and hybrid (final label).
+- Output, per attack: runs, detected runs, mean time to first alert, and flow-level precision/recall for each configuration.
+- Include a normal-traffic session mode that counts false alarms per hour.
+- Save outputs as phase2/results/live_metrics.csv and phase2/results/live_summary.md.
+
+TASK 4: Safety
+- Simulation scripts must only target the private test network IP I specify. Add a check that refuses to run against public IP addresses.
+
+RULES
+- Use only measured data. Never generate, estimate or fill in numbers.
+- Raw data files go in phase2/raw/ and are read-only after they are written.
+- Write phase2/README.md describing how to run each step in order.
+- When done, summarise what you changed and anything you were unsure about.
+
