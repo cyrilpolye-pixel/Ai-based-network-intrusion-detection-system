@@ -1,6 +1,12 @@
 const TrafficLog = require("../models/TrafficLog");
 const Alert = require("../models/Alert");
 const { getIO } = require("../socket/socket");
+const CONFIG = require("../../../phase2/config.json");
+const ML_CFG = CONFIG.ml_and_confidence;
+const BEHAVIORAL_CONFIDENCE = ML_CFG.behavioral_confidence;
+const FALLBACK_CONFIDENCE_ATTACK = ML_CFG.fallback_confidence_attack;
+const FALLBACK_CONFIDENCE_BENIGN = ML_CFG.fallback_confidence_benign;
+const BENIGN_SAMPLING_PROBABILITY = ML_CFG.benign_mongo_sampling_probability;
 
 // Helper to determine severity based on attack type
 const getSeverity = (attackType = "") => {
@@ -78,7 +84,7 @@ const receiveAttack = async (req, res) => {
       packets: Number(packet_count || 1),
       label: type,
       prediction: type,
-      confidence: 1.0,
+      confidence: BEHAVIORAL_CONFIDENCE,
     });
 
     const alert = await Alert.create({
@@ -108,7 +114,7 @@ const receiveAttack = async (req, res) => {
         prediction: type,
         attack_type: type,
         is_attack: true,
-        confidence: 1.0,
+        confidence: BEHAVIORAL_CONFIDENCE,
         detection_method: "Behavioral Detection",
         details: details || "",
         _id: traffic._id,
@@ -165,7 +171,7 @@ const receivePortScan = async (req, res) => {
       packets: Number(port_count || 0),
       label: "PortScan",
       prediction: "PortScan",
-      confidence: 1,
+      confidence: BEHAVIORAL_CONFIDENCE,
     });
 
     // Create intrusion alert
@@ -197,7 +203,7 @@ const receivePortScan = async (req, res) => {
         prediction: "PortScan",
         attack_type: "PortScan",
         is_attack: true,
-        confidence: 1,
+        confidence: BEHAVIORAL_CONFIDENCE,
         detection_method: "PortScan Scanner",
       });
     } catch (socketError) {
@@ -261,7 +267,7 @@ const receiveFlow = async (req, res) => {
       packets: Number(packets || 0),
       label: label || (isAttack ? attackName : "BENIGN"),
       prediction: prediction || (isAttack ? attackName : "BENIGN"),
-      confidence: Number(confidence || (isAttack ? 0.95 : 0.99)),
+      confidence: Number(confidence || (isAttack ? FALLBACK_CONFIDENCE_ATTACK : FALLBACK_CONFIDENCE_BENIGN)),
     });
 
     let alert = null;
@@ -353,7 +359,7 @@ const receiveLiveFlow = async (req, res) => {
       label: label || (isAttack ? attackName : "BENIGN"),
       prediction: isAttack ? attackName : "BENIGN",
       attack_type: isAttack ? attackName : "BENIGN",
-      confidence: Number(confidence || (isAttack ? 0.95 : 0.99)),
+      confidence: Number(confidence || (isAttack ? FALLBACK_CONFIDENCE_ATTACK : FALLBACK_CONFIDENCE_BENIGN)),
       is_attack: isAttack,
       detection_method: detection_method || "ML/CNN",
     };
@@ -365,7 +371,7 @@ const receiveLiveFlow = async (req, res) => {
     // 1. Attacks: ALWAYS saved 100% to MongoDB and create Alerts.
     // 2. Benign: Sampled (~10-15%) to maintain baseline stats without exhausting storage.
     // Note: Live Monitoring receives 100% of flows in real-time over Socket.IO (0 storage).
-    const shouldSaveToMongo = isAttack || Math.random() < 0.15;
+    const shouldSaveToMongo = isAttack || Math.random() < BENIGN_SAMPLING_PROBABILITY;
 
     if (shouldSaveToMongo) {
       try {
@@ -381,7 +387,7 @@ const receiveLiveFlow = async (req, res) => {
           packets: Number(packets || 0),
           label: label || (isAttack ? attackName : "BENIGN"),
           prediction: isAttack ? attackName : "BENIGN",
-          confidence: Number(confidence || (isAttack ? 0.95 : 0.99)),
+          confidence: Number(confidence || (isAttack ? FALLBACK_CONFIDENCE_ATTACK : FALLBACK_CONFIDENCE_BENIGN)),
         });
 
         if (isAttack) {

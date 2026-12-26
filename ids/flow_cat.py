@@ -31,27 +31,36 @@ from capture_config import (
     IGNORED_PORTS,
     MONITORED_PORTS,
     ML_API_URL,
+    ML_API_TIMEOUT,
+    BACKEND_ATTACK_URL,
+    BACKEND_DETECTION_URL,
+    BACKEND_FLOW_URL,
+    BACKEND_TIMEOUT,
     FLOW_TIMEOUT,
+    FLOW_EXPIRATION_POLL_INTERVAL,
+    BEHAVIORAL_CLEANUP_INTERVAL,
     OUTPUT_FILE,
+    OUTPUT_DIR_NAME,
     PORTSCAN_PORT_THRESHOLD,
     PORTSCAN_WINDOW,
     BRUTEFORCE_THRESHOLD,
     BRUTEFORCE_WINDOW,
     AUTH_SERVICE_PORTS,
+    BRUTEFORCE_LOGIN_KEYWORDS,
     HTTP_DOS_THRESHOLD,
     HTTP_DOS_WINDOW,
     HTTP_PORTS,
+    HTTP_DOS_FALLBACK_PORTS,
+    HTTP_DOS_METHODS,
     TCP_SYN_FLOOD_THRESHOLD,
     TCP_SYN_FLOOD_WINDOW,
     UDP_FLOOD_THRESHOLD,
     UDP_FLOOD_WINDOW,
     ICMP_FLOOD_THRESHOLD,
     ICMP_FLOOD_WINDOW,
+    ICMP_ECHO_REQUEST_TYPE,
+    BEHAVIORAL_CONFIDENCE,
 )
-
-BACKEND_ATTACK_URL = "http://127.0.0.1:5000/api/detections/attack"
-BACKEND_DETECTION_URL = "http://127.0.0.1:5000/api/detections/portscan"
-BACKEND_FLOW_URL = "http://127.0.0.1:5000/api/detections/live-flow"
 
 
 
@@ -59,7 +68,7 @@ BACKEND_FLOW_URL = "http://127.0.0.1:5000/api/detections/live-flow"
 # CSV FLOW OUTPUT
 # --------------------------------------------------------
 
-OUTPUT_DIR = Path("Outputs")
+OUTPUT_DIR = Path(OUTPUT_DIR_NAME)
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
 CSV_METADATA_FIELDS = [
@@ -237,7 +246,7 @@ def detect_bruteforce(packet):
     if packet.haslayer(Raw):
         try:
             payload = bytes(packet[Raw].load).lower()
-            if b"post " in payload or b"/login" in payload or b"password" in payload or b"auth" in payload:
+            if any(kw in payload for kw in BRUTEFORCE_LOGIN_KEYWORDS):
                 has_login_payload = True
         except Exception:
             pass
@@ -298,14 +307,14 @@ def detect_http_dos(packet):
         return None
 
     dport = int(tcp.dport)
-    if dport not in HTTP_PORTS and dport not in {80, 443, 8080, 5000, 3000}:
+    if dport not in HTTP_PORTS and dport not in HTTP_DOS_FALLBACK_PORTS:
         return None
 
     has_http_req = False
     if packet.haslayer(Raw):
         try:
             payload = bytes(packet[Raw].load)
-            if payload.startswith(b"GET ") or payload.startswith(b"POST ") or payload.startswith(b"HEAD "):
+            if payload.startswith(HTTP_DOS_METHODS):
                 has_http_req = True
         except Exception:
             pass
@@ -462,7 +471,7 @@ def detect_icmp_flood(packet):
         return None
 
     # Echo Request is type 8
-    if int(icmp.type) != 8:
+    if int(icmp.type) != ICMP_ECHO_REQUEST_TYPE:
         return None
 
     now = time.time()
@@ -503,7 +512,7 @@ def detect_icmp_flood(packet):
 # ============================================================
 def cleanup_behavioral_trackers():
     while not stop_event.is_set():
-        time.sleep(1)
+        time.sleep(BEHAVIORAL_CLEANUP_INTERVAL)
         now = time.time()
 
         # 1. PortScan cleanup
@@ -977,7 +986,7 @@ def send_to_ml(features):
         response = requests.post(
             ML_API_URL,
             json=payload,
-            timeout=2
+            timeout=ML_API_TIMEOUT
         )
 
 
@@ -1270,7 +1279,7 @@ def process_flow(flow):
             "binary_prediction": "ATTACK",
             "attack_type": behavioral_detection,
             "detection_method": f"Behavioral {behavioral_detection} Detection",
-            "confidence": 1.0,
+            "confidence": BEHAVIORAL_CONFIDENCE,
             "is_attack": True,
             "cnn_prediction": prediction,
         }
@@ -1523,7 +1532,7 @@ def flow_expiration_worker():
 
     while not stop_event.is_set():
 
-        time.sleep(1)
+        time.sleep(FLOW_EXPIRATION_POLL_INTERVAL)
 
 
         now = time.time()
@@ -1578,7 +1587,7 @@ def send_portscan_to_backend(portscan_alert):
         response = requests.post(
             BACKEND_DETECTION_URL,
             json=payload,
-            timeout=2,
+            timeout=BACKEND_TIMEOUT,
         )
 
         if response.ok:
@@ -1622,7 +1631,7 @@ def send_attack_to_backend(attack_alert):
         response = requests.post(
             BACKEND_ATTACK_URL,
             json=payload,
-            timeout=2,
+            timeout=BACKEND_TIMEOUT,
         )
 
         if response.ok:
@@ -1661,7 +1670,7 @@ def create_live_payload(flow, prediction, final_detection):
     beh = flow.get("behavioral_detection")
     if beh:
         attack_type = beh
-        confidence = 1.0
+        confidence = BEHAVIORAL_CONFIDENCE
         is_attack = True
 
     detection_method = "CNN"
@@ -1704,7 +1713,7 @@ def send_live_monitor(payload):
         response = requests.post(
             BACKEND_FLOW_URL,
             json=payload,
-            timeout=2
+            timeout=BACKEND_TIMEOUT
         )
 
         if response.status_code != 200:
@@ -1741,7 +1750,7 @@ def send_flow_to_backend(flow, prediction, final_detection):
         beh = flow.get("behavioral_detection")
         if beh:
             attack_type = beh
-            confidence = 1.0
+            confidence = BEHAVIORAL_CONFIDENCE
             is_attack = True
 
         payload = {
@@ -1786,7 +1795,7 @@ def send_flow_to_backend(flow, prediction, final_detection):
         response = requests.post(
             BACKEND_FLOW_URL,
             json=payload,
-            timeout=2,
+            timeout=BACKEND_TIMEOUT,
         )
 
         if response.ok:

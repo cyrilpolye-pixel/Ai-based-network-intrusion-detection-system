@@ -1,4 +1,6 @@
 const mongoose = require("mongoose");
+const CONFIG = require("../../../phase2/config.json");
+const ML_CFG = CONFIG.ml_and_confidence;
 
 const settingSchema = new mongoose.Schema(
   {
@@ -25,15 +27,15 @@ const settingSchema = new mongoose.Schema(
     },
     aiThreshold: {
       type: Number,
-      default: 85,
-      min: 50,
-      max: 100,
+      default: ML_CFG.ai_threshold_percent_ui,
+      min: ML_CFG.ai_threshold_min_percent,
+      max: ML_CFG.ai_threshold_max_percent_backend,
     },
     logRetention: {
       type: Number,
-      default: 30,
-      min: 1,
-      max: 365,
+      default: ML_CFG.log_retention_days,
+      min: ML_CFG.log_retention_min_days,
+      max: ML_CFG.log_retention_max_days,
     },
     blockedIPs: [
       {

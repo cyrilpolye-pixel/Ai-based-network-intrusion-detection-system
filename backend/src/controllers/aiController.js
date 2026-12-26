@@ -2,6 +2,9 @@ const TrafficLog = require("../models/TrafficLog");
 const Prediction = require("../models/Prediction");
 const Alert = require("../models/Alert");
 const { getIO } = require("../socket/socket");
+const CONFIG = require("../../../phase2/config.json");
+const ML_API_URL = CONFIG.endpoints.ml_api_url;
+const SEVERITY_CUTOFFS = CONFIG.ml_and_confidence.severity_confidence_cutoffs;
 
 const predictTraffic = async (req, res) => {
   try {
@@ -15,7 +18,7 @@ const predictTraffic = async (req, res) => {
     }
 
     // Send network features to the pretrained CNN ML service
-    const mlResponse = await fetch("http://127.0.0.1:5001/predict", {
+    const mlResponse = await fetch(ML_API_URL, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -90,11 +93,11 @@ const predictTraffic = async (req, res) => {
     if (isAttack) {
       let severity = "Low";
 
-      if (confidence >= 0.95) {
+      if (confidence >= SEVERITY_CUTOFFS.critical) {
         severity = "Critical";
-      } else if (confidence >= 0.85) {
+      } else if (confidence >= SEVERITY_CUTOFFS.high) {
         severity = "High";
-      } else if (confidence >= 0.70) {
+      } else if (confidence >= SEVERITY_CUTOFFS.medium) {
         severity = "Medium";
       }
 

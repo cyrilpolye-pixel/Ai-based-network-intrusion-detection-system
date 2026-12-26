@@ -1,3 +1,5 @@
+import json
+from pathlib import Path
 from flask import Flask, request, jsonify
 import pandas as pd
 import numpy as np
@@ -9,6 +11,16 @@ import joblib
 app = Flask(__name__)
 
 DEVICE = torch.device("cpu")
+
+CONFIG_PATH = Path(__file__).resolve().parent.parent / "phase2" / "config.json"
+with open(CONFIG_PATH, "r", encoding="utf-8") as _cfg_file:
+    _CONFIG = json.load(_cfg_file)
+
+_ENDPOINTS_CFG = _CONFIG["endpoints"]
+_ML_CFG = _CONFIG["ml_and_confidence"]
+CONFIDENCE_ROUND_DECIMALS = int(_ML_CFG["confidence_round_decimals"])
+ML_API_HOST = _ENDPOINTS_CFG["ml_api_host"]
+ML_API_PORT = int(_ENDPOINTS_CFG["ml_api_port"])
 
 BINARY_MODEL_PATH = "models/cnn1d_binary.pth"
 ATTACK_MODEL_PATH = "models/cnn1d_attacks_only.pth"
@@ -441,7 +453,7 @@ def predict():
                 "attack_type": "BENIGN",
                 "confidence": round(
                     binary_probabilities[0, 0].item(),
-                    4
+                    CONFIDENCE_ROUND_DECIMALS
                 )
             })
 
@@ -475,11 +487,11 @@ def predict():
                     0,
                     attack_prediction
                 ].item(),
-                4
+                CONFIDENCE_ROUND_DECIMALS
             ),
             "binary_confidence": round(
                 binary_probabilities[0, 1].item(),
-                4
+                CONFIDENCE_ROUND_DECIMALS
             )
         })
 
@@ -500,10 +512,10 @@ if __name__ == "__main__":
 
     print("AI-NIDS ML service starting...")
     print("Models loaded successfully.")
-    print("API: http://127.0.0.1:5001")
+    print(f"API: http://{ML_API_HOST}:{ML_API_PORT}")
 
     app.run(
-        host="127.0.0.1",
-        port=5001,
+        host=ML_API_HOST,
+        port=ML_API_PORT,
         debug=False
     )

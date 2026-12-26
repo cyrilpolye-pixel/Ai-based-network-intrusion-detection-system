@@ -1,4 +1,13 @@
+import json
+from pathlib import Path
 from statistics import mean, pstdev, pvariance
+
+
+_CONFIG_PATH = Path(__file__).resolve().parent.parent / "phase2" / "config.json"
+with open(_CONFIG_PATH, "r", encoding="utf-8") as _cfg_file:
+    _ACTIVE_IDLE_THRESHOLD = float(
+        json.load(_cfg_file)["capture"]["active_idle_threshold_seconds"]
+    )
 
 
 FEATURE_NAMES = [
@@ -134,7 +143,7 @@ def get_segment_size(pkt):
     return 0
 
 
-def calculate_active_idle(times, threshold=1.0):
+def calculate_active_idle(times, threshold=_ACTIVE_IDLE_THRESHOLD):
     if len(times) < 2:
         return 0.0, 0.0, 0.0, 0.0, [], []
 
@@ -461,7 +470,7 @@ def calculate_features(flow):
 
         for interval in intervals:
 
-            if interval <= 1.0:
+            if interval <= _ACTIVE_IDLE_THRESHOLD:
                 current_active += interval
 
             else:

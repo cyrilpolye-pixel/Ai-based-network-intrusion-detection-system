@@ -3,6 +3,8 @@ const path = require("path");
 const TrafficLog = require("../models/TrafficLog");
 const Alert = require("../models/Alert");
 const { getIO } = require("../socket/socket");
+const CONFIG = require("../../../phase2/config.json");
+const FALLBACK_CONFIDENCE_CSV_SYNC = CONFIG.ml_and_confidence.fallback_confidence_csv_sync;
 
 // Helper: Determine severity for detected attacks
 const getSeverity = (attackType = "") => {
@@ -389,7 +391,7 @@ const syncCsvToMongo = async (req, res) => {
         ).trim();
 
         const label = (cols[hMap["label"]] || prediction || "BENIGN").trim();
-        const confidence = Number(cols[hMap["confidence"]] || 0.95);
+        const confidence = Number(cols[hMap["confidence"]] || FALLBACK_CONFIDENCE_CSV_SYNC);
 
         rowsToInsert.push({
           timestamp: flowDate,

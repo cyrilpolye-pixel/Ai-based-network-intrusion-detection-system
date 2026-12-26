@@ -1,0 +1,77 @@
+{
+  "capture": {
+    "portscan_test_mode": true,
+    "ignored_ports": [53, 5001],
+    "monitored_ports": [],
+    "flow_timeout_seconds": 3.0,
+    "flow_expiration_poll_interval_seconds": 1.0,
+    "behavioral_cleanup_interval_seconds": 1.0,
+    "output_file": "flow_output.txt",
+    "output_dir": "Outputs",
+    "active_idle_threshold_seconds": 1.0
+  },
+  "endpoints": {
+    "ml_api_url": "http://127.0.0.1:5001/predict",
+    "ml_api_host": "127.0.0.1",
+    "ml_api_port": 5001,
+    "ml_api_timeout_seconds": 2.0,
+    "backend_attack_url": "http://127.0.0.1:5000/api/detections/attack",
+    "backend_portscan_url": "http://127.0.0.1:5000/api/detections/portscan",
+    "backend_flow_url": "http://127.0.0.1:5000/api/detections/live-flow",
+    "backend_timeout_seconds": 2.0
+  },
+  "detectors": {
+    "portscan": {
+      "port_threshold": 10,
+      "window_seconds": 5.0
+    },
+    "bruteforce": {
+      "threshold": 8,
+      "window_seconds": 10.0,
+      "auth_service_ports": [8080, 80, 443, 21, 22, 23, 3389, 25, 110, 143],
+      "login_payload_keywords": ["post ", "/login", "password", "auth"]
+    },
+    "http_dos": {
+      "threshold": 25,
+      "window_seconds": 5.0,
+      "http_ports": [80, 443, 8080, 5000, 3000, 8000],
+      "fallback_http_ports": [80, 443, 8080, 5000, 3000],
+      "http_methods": ["GET ", "POST ", "HEAD "]
+    },
+    "tcp_syn_flood": {
+      "threshold": 30,
+      "window_seconds": 3.0
+    },
+    "udp_flood": {
+      "threshold": 35,
+      "window_seconds": 3.0
+    },
+    "icmp_flood": {
+      "threshold": 20,
+      "window_seconds": 3.0,
+      "icmp_echo_request_type": 8
+    }
+  },
+  "ml_and_confidence": {
+    "binary_decision_mode": "argmax",
+    "binary_confidence_cutoff": null,
+    "confidence_round_decimals": 4,
+    "behavioral_confidence": 1.0,
+    "ai_threshold_percent_ui": 85,
+    "ai_threshold_min_percent": 50,
+    "ai_threshold_max_percent_backend": 100,
+    "ai_threshold_max_percent_frontend": 99,
+    "severity_confidence_cutoffs": {
+      "critical": 0.95,
+      "high": 0.85,
+      "medium": 0.70
+    },
+    "fallback_confidence_attack": 0.95,
+    "fallback_confidence_benign": 0.99,
+    "fallback_confidence_csv_sync": 0.95,
+    "benign_mongo_sampling_probability": 0.15,
+    "log_retention_days": 30,
+    "log_retention_min_days": 1,
+    "log_retention_max_days": 365
+  }
+}

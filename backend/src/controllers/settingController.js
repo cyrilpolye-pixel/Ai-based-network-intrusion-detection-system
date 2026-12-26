@@ -1,4 +1,6 @@
 const Setting = require("../models/Setting");
+const CONFIG = require("../../../phase2/config.json");
+const ML_CFG = CONFIG.ml_and_confidence;
 
 // Get current system settings
 const getSettings = async (req, res) => {
@@ -11,8 +13,8 @@ const getSettings = async (req, res) => {
         emailAlerts: true,
         desktopAlerts: false,
         packetCapture: true,
-        aiThreshold: 85,
-        logRetention: 30,
+        aiThreshold: ML_CFG.ai_threshold_percent_ui,
+        logRetention: ML_CFG.log_retention_days,
         blockedIPs: [],
       });
     }
