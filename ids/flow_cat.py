@@ -3,6 +3,7 @@
 # ============================================================
 
 import os
+import re
 import sys
 import threading
 import time
@@ -27,6 +28,7 @@ from feat import FEATURE_NAMES, calculate_features
 
 from capture_config import (
     PC_IP,
+    get_local_ip,
     PORTSCAN_TEST_MODE,
     IGNORED_PORTS,
     MONITORED_PORTS,
@@ -50,7 +52,6 @@ from capture_config import (
     HTTP_DOS_THRESHOLD,
     HTTP_DOS_WINDOW,
     HTTP_PORTS,
-    HTTP_DOS_FALLBACK_PORTS,
     HTTP_DOS_METHODS,
     TCP_SYN_FLOOD_THRESHOLD,
     TCP_SYN_FLOOD_WINDOW,
@@ -159,6 +160,70 @@ active_icmp_floods = {}
 icmp_flood_lock = threading.Lock()
 
 
+# Single consistent priority order across handle_packet(),
+# mark_active_flows_as_attack(), and get_active_behavioral_attack().
+# Lower index = higher precedence.
+BEHAVIORAL_PRIORITY = (
+    "TCP Connection Flood",
+    "PortScan",
+    "HTTP DoS",
+    "BruteForce",
+    "UDP Flood",
+    "ICMP Flood",
+)
+_PRIORITY_RANK = {name: idx for idx, name in enumerate(BEHAVIORAL_PRIORITY)}
+
+_AUTH_WORD_RE = re.compile(rb"\bauth\b")
+_NON_HTTP_AUTH_PORTS = AUTH_SERVICE_PORTS - HTTP_PORTS
+_LOGIN_PATH_PREFIXES = (b"/login",)
+
+
+def refresh_pc_ip():
+    """
+    Refresh PC_IP when switching hotspots/networks on the same adapter so
+    inbound filtering (ip.dst == PC_IP) does not silently drop traffic.
+    """
+    global PC_IP
+    try:
+        detected = get_local_ip()
+    except Exception:
+        return PC_IP
+
+    if detected and detected != PC_IP:
+        # Avoid replacing a valid LAN/hotspot IP with loopback if route is briefly down
+        if detected.startswith("127.") and not PC_IP.startswith("127."):
+            return PC_IP
+        old_ip = PC_IP
+        PC_IP = detected
+        print(f"[AI-NIDS] Active local IP updated: {old_ip} -> {PC_IP}")
+    return PC_IP
+
+
+def _matches_bruteforce_keyword(payload_lower: bytes) -> bool:
+    for kw in BRUTEFORCE_LOGIN_KEYWORDS:
+        if kw == b"auth":
+            if _AUTH_WORD_RE.search(payload_lower):
+                return True
+        elif kw in payload_lower:
+            return True
+    return False
+
+
+def _is_login_http_request(payload: bytes) -> bool:
+    first_line = payload.split(b"\r\n", 1)[0].split(b"\n", 1)[0]
+    parts = first_line.split(b" ")
+    if len(parts) < 2:
+        return False
+    req_path = parts[1].split(b"?", 1)[0].lower()
+    return any(req_path == p or req_path.startswith(p + b"/") for p in _LOGIN_PATH_PREFIXES)
+
+
+def _should_replace_label(current_label, new_label) -> bool:
+    if current_label is None:
+        return True
+    return _PRIORITY_RANK.get(new_label, 999) < _PRIORITY_RANK.get(current_label, 999)
+
+
 # ------------------------------------------------------------
 # 1. PORTSCAN DETECTION (Multi-port SYN scanning)
 # ------------------------------------------------------------
@@ -240,22 +305,27 @@ def detect_bruteforce(packet):
         return None
 
     dport = int(tcp.dport)
-    is_auth_port = dport in AUTH_SERVICE_PORTS
-    has_login_payload = False
-
-    if packet.haslayer(Raw):
-        try:
-            payload = bytes(packet[Raw].load).lower()
-            if any(kw in payload for kw in BRUTEFORCE_LOGIN_KEYWORDS):
-                has_login_payload = True
-        except Exception:
-            pass
-
     flags = int(tcp.flags)
     is_syn = bool(flags & 0x02) and not bool(flags & 0x10)
 
-    # Must be either SYN to auth port or HTTP payload with auth keywords
-    if not (is_auth_port and is_syn) and not has_login_payload:
+    matched = False
+    if dport in HTTP_PORTS:
+        # HTTP auth ports: count ONLY matching login payloads (not bare SYNs)
+        # to avoid double-counting fresh TCP connections and overlapping with SYN floods.
+        if packet.haslayer(Raw):
+            try:
+                payload = bytes(packet[Raw].load).lower()
+                if _matches_bruteforce_keyword(payload):
+                    matched = True
+            except Exception:
+                pass
+    elif dport in _NON_HTTP_AUTH_PORTS:
+        # Non-HTTP auth ports (e.g., SSH 22, FTP 21, RDP 3389): count ONLY pure SYN
+        # packets to avoid double-counting the same connection attempt.
+        if is_syn:
+            matched = True
+
+    if not matched:
         return None
 
     now = time.time()
@@ -307,44 +377,45 @@ def detect_http_dos(packet):
         return None
 
     dport = int(tcp.dport)
-    if dport not in HTTP_PORTS and dport not in HTTP_DOS_FALLBACK_PORTS:
+    if dport not in HTTP_PORTS:
         return None
 
     has_http_req = False
     if packet.haslayer(Raw):
         try:
             payload = bytes(packet[Raw].load)
-            if payload.startswith(HTTP_DOS_METHODS):
+            if payload.startswith(HTTP_DOS_METHODS) and not _is_login_http_request(payload):
                 has_http_req = True
         except Exception:
             pass
 
-    flags = int(tcp.flags)
-    is_syn = bool(flags & 0x02) and not bool(flags & 0x10)
-
-    if not has_http_req and not is_syn:
+    # Count ONLY HTTP request payload packets (not bare SYNs) to avoid
+    # double-counting fresh HTTP connections and overlapping with SYN floods.
+    if not has_http_req:
         return None
 
     now = time.time()
     source_ip = ip.src
+    target_ip = ip.dst
+    key = (source_ip, target_ip)
 
     with http_dos_lock:
-        if source_ip not in http_dos_tracker:
-            http_dos_tracker[source_ip] = []
+        if key not in http_dos_tracker:
+            http_dos_tracker[key] = []
 
-        http_dos_tracker[source_ip] = [t for t in http_dos_tracker[source_ip] if now - t <= HTTP_DOS_WINDOW]
-        http_dos_tracker[source_ip].append(now)
-        req_count = len(http_dos_tracker[source_ip])
+        http_dos_tracker[key] = [t for t in http_dos_tracker[key] if now - t <= HTTP_DOS_WINDOW]
+        http_dos_tracker[key].append(now)
+        req_count = len(http_dos_tracker[key])
 
         if req_count >= HTTP_DOS_THRESHOLD:
-            if source_ip not in active_http_dos or (now - active_http_dos[source_ip]["detected_at"] > HTTP_DOS_WINDOW):
-                active_http_dos[source_ip] = {
+            if key not in active_http_dos or (now - active_http_dos[key]["detected_at"] > HTTP_DOS_WINDOW):
+                active_http_dos[key] = {
                     "detected_at": now,
                     "count": req_count,
                 }
                 return {
                     "source_ip": source_ip,
-                    "target_ip": ip.dst,
+                    "target_ip": target_ip,
                     "target_port": dport,
                     "protocol": "TCP",
                     "request_count": req_count,
@@ -353,7 +424,7 @@ def detect_http_dos(packet):
                     "timestamp": datetime.now(),
                 }
             else:
-                active_http_dos[source_ip]["count"] = req_count
+                active_http_dos[key]["count"] = req_count
 
     return None
 
@@ -425,25 +496,27 @@ def detect_udp_flood(packet):
 
     now = time.time()
     source_ip = ip.src
+    target_ip = ip.dst
     dport = int(packet[UDP].dport)
+    key = (source_ip, target_ip)
 
     with udp_flood_lock:
-        if source_ip not in udp_flood_tracker:
-            udp_flood_tracker[source_ip] = []
+        if key not in udp_flood_tracker:
+            udp_flood_tracker[key] = []
 
-        udp_flood_tracker[source_ip] = [t for t in udp_flood_tracker[source_ip] if now - t <= UDP_FLOOD_WINDOW]
-        udp_flood_tracker[source_ip].append(now)
-        udp_count = len(udp_flood_tracker[source_ip])
+        udp_flood_tracker[key] = [t for t in udp_flood_tracker[key] if now - t <= UDP_FLOOD_WINDOW]
+        udp_flood_tracker[key].append(now)
+        udp_count = len(udp_flood_tracker[key])
 
         if udp_count >= UDP_FLOOD_THRESHOLD:
-            if source_ip not in active_udp_floods or (now - active_udp_floods[source_ip]["detected_at"] > UDP_FLOOD_WINDOW):
-                active_udp_floods[source_ip] = {
+            if key not in active_udp_floods or (now - active_udp_floods[key]["detected_at"] > UDP_FLOOD_WINDOW):
+                active_udp_floods[key] = {
                     "detected_at": now,
                     "count": udp_count,
                 }
                 return {
                     "source_ip": source_ip,
-                    "target_ip": ip.dst,
+                    "target_ip": target_ip,
                     "target_port": dport,
                     "protocol": "UDP",
                     "packet_count": udp_count,
@@ -452,7 +525,7 @@ def detect_udp_flood(packet):
                     "timestamp": datetime.now(),
                 }
             else:
-                active_udp_floods[source_ip]["count"] = udp_count
+                active_udp_floods[key]["count"] = udp_count
 
     return None
 
@@ -476,24 +549,26 @@ def detect_icmp_flood(packet):
 
     now = time.time()
     source_ip = ip.src
+    target_ip = ip.dst
+    key = (source_ip, target_ip)
 
     with icmp_flood_lock:
-        if source_ip not in icmp_flood_tracker:
-            icmp_flood_tracker[source_ip] = []
+        if key not in icmp_flood_tracker:
+            icmp_flood_tracker[key] = []
 
-        icmp_flood_tracker[source_ip] = [t for t in icmp_flood_tracker[source_ip] if now - t <= ICMP_FLOOD_WINDOW]
-        icmp_flood_tracker[source_ip].append(now)
-        icmp_count = len(icmp_flood_tracker[source_ip])
+        icmp_flood_tracker[key] = [t for t in icmp_flood_tracker[key] if now - t <= ICMP_FLOOD_WINDOW]
+        icmp_flood_tracker[key].append(now)
+        icmp_count = len(icmp_flood_tracker[key])
 
         if icmp_count >= ICMP_FLOOD_THRESHOLD:
-            if source_ip not in active_icmp_floods or (now - active_icmp_floods[source_ip]["detected_at"] > ICMP_FLOOD_WINDOW):
-                active_icmp_floods[source_ip] = {
+            if key not in active_icmp_floods or (now - active_icmp_floods[key]["detected_at"] > ICMP_FLOOD_WINDOW):
+                active_icmp_floods[key] = {
                     "detected_at": now,
                     "count": icmp_count,
                 }
                 return {
                     "source_ip": source_ip,
-                    "target_ip": ip.dst,
+                    "target_ip": target_ip,
                     "target_port": 0,
                     "protocol": "ICMP",
                     "packet_count": icmp_count,
@@ -502,7 +577,7 @@ def detect_icmp_flood(packet):
                     "timestamp": datetime.now(),
                 }
             else:
-                active_icmp_floods[source_ip]["count"] = icmp_count
+                active_icmp_floods[key]["count"] = icmp_count
 
     return None
 
@@ -513,6 +588,7 @@ def detect_icmp_flood(packet):
 def cleanup_behavioral_trackers():
     while not stop_event.is_set():
         time.sleep(BEHAVIORAL_CLEANUP_INTERVAL)
+        refresh_pc_ip()
         now = time.time()
 
         # 1. PortScan cleanup
@@ -603,51 +679,120 @@ def get_active_portscan(source_ip, target_ip):
             "port_count": len(scan["ports"]),
         }
 
-def get_active_behavioral_attack(source_ip, dst_port=None):
+def get_active_behavioral_attack(source_ip, target_ip=None, dst_port=None, protocol=None):
+    """
+    Return the highest-priority active behavioral attack matching
+    (source_ip, target_ip, protocol, dst_port) in BEHAVIORAL_PRIORITY order.
+    """
     now = time.time()
-    # 1. PortScan
-    with portscan_lock:
-        for (s, _), data in active_portscans.items():
-            if s == source_ip and (now - data["detected_at"] <= PORTSCAN_WINDOW):
-                return "PortScan"
+    proto = protocol.upper() if isinstance(protocol, str) else None
 
-    # 2. BruteForce
-    with bruteforce_lock:
-        for (s, p), data in active_bruteforce.items():
-            if s == source_ip and (dst_port is None or p == dst_port) and (now - data["detected_at"] <= BRUTEFORCE_WINDOW):
-                return "BruteForce"
+    for attack_type in BEHAVIORAL_PRIORITY:
+        if attack_type == "TCP Connection Flood":
+            if proto is not None and proto != "TCP":
+                continue
+            with tcp_flood_lock:
+                for (s, p), data in active_tcp_floods.items():
+                    if (
+                        s == source_ip
+                        and (dst_port is None or p == dst_port)
+                        and (now - data["detected_at"] <= TCP_SYN_FLOOD_WINDOW)
+                    ):
+                        return "TCP Connection Flood"
 
-    # 3. HTTP DoS
-    with http_dos_lock:
-        if source_ip in active_http_dos and (now - active_http_dos[source_ip]["detected_at"] <= HTTP_DOS_WINDOW):
-            return "HTTP DoS"
+        elif attack_type == "PortScan":
+            if proto is not None and proto != "TCP":
+                continue
+            with portscan_lock:
+                for (s, t), data in active_portscans.items():
+                    if (
+                        s == source_ip
+                        and (target_ip is None or t == target_ip)
+                        and (now - data["detected_at"] <= PORTSCAN_WINDOW)
+                    ):
+                        return "PortScan"
 
-    # 4. TCP Connection Flood
-    with tcp_flood_lock:
-        for (s, p), data in active_tcp_floods.items():
-            if s == source_ip and (dst_port is None or p == dst_port) and (now - data["detected_at"] <= TCP_SYN_FLOOD_WINDOW):
-                return "TCP Connection Flood"
+        elif attack_type == "HTTP DoS":
+            if proto is not None and proto != "TCP":
+                continue
+            if dst_port is not None and dst_port not in HTTP_PORTS:
+                continue
+            with http_dos_lock:
+                for (s, t), data in active_http_dos.items():
+                    if (
+                        s == source_ip
+                        and (target_ip is None or t == target_ip)
+                        and (now - data["detected_at"] <= HTTP_DOS_WINDOW)
+                    ):
+                        return "HTTP DoS"
 
-    # 5. UDP Flood
-    with udp_flood_lock:
-        if source_ip in active_udp_floods and (now - active_udp_floods[source_ip]["detected_at"] <= UDP_FLOOD_WINDOW):
-            return "UDP Flood"
+        elif attack_type == "BruteForce":
+            if proto is not None and proto != "TCP":
+                continue
+            with bruteforce_lock:
+                for (s, p), data in active_bruteforce.items():
+                    if (
+                        s == source_ip
+                        and (dst_port is None or p == dst_port)
+                        and (now - data["detected_at"] <= BRUTEFORCE_WINDOW)
+                    ):
+                        return "BruteForce"
 
-    # 6. ICMP Flood
-    with icmp_flood_lock:
-        if source_ip in active_icmp_floods and (now - active_icmp_floods[source_ip]["detected_at"] <= ICMP_FLOOD_WINDOW):
-            return "ICMP Flood"
+        elif attack_type == "UDP Flood":
+            if proto is not None and proto != "UDP":
+                continue
+            with udp_flood_lock:
+                for (s, t), data in active_udp_floods.items():
+                    if (
+                        s == source_ip
+                        and (target_ip is None or t == target_ip)
+                        and (now - data["detected_at"] <= UDP_FLOOD_WINDOW)
+                    ):
+                        return "UDP Flood"
+
+        elif attack_type == "ICMP Flood":
+            if proto is not None and proto != "ICMP":
+                continue
+            with icmp_flood_lock:
+                for (s, t), data in active_icmp_floods.items():
+                    if (
+                        s == source_ip
+                        and (target_ip is None or t == target_ip)
+                        and (now - data["detected_at"] <= ICMP_FLOOD_WINDOW)
+                    ):
+                        return "ICMP Flood"
 
     return None
 
-def mark_active_flows_as_attack(source_ip, attack_type):
+
+def _flow_matches_attack_scope(flow, source_ip, target_ip, attack_type, protocol=None, target_port=None) -> bool:
+    if flow["src_ip"] != source_ip:
+        return False
+    if target_ip is not None and flow["dst_ip"] != target_ip:
+        return False
+    if protocol is not None and flow.get("protocol") != protocol:
+        return False
+    if attack_type in ("BruteForce", "TCP Connection Flood"):
+        if target_port is not None and flow.get("dst_port") != target_port:
+            return False
+    elif attack_type == "HTTP DoS":
+        if flow.get("dst_port") not in HTTP_PORTS:
+            return False
+    return True
+
+
+def mark_active_flows_as_attack(source_ip, target_ip, attack_type, protocol=None, target_port=None):
     with lock:
         for flow in flows.values():
-            if flow["src_ip"] == source_ip:
-                flow["behavioral_detection"] = attack_type
+            if _flow_matches_attack_scope(
+                flow, source_ip, target_ip, attack_type, protocol=protocol, target_port=target_port
+            ):
+                if _should_replace_label(flow.get("behavioral_detection"), attack_type):
+                    flow["behavioral_detection"] = attack_type
+
 
 def mark_active_flows_as_portscan(source_ip, target_ip):
-    mark_active_flows_as_attack(source_ip, "PortScan")
+    mark_active_flows_as_attack(source_ip, target_ip, "PortScan", protocol="TCP")
 
 
 # ============================================================
@@ -1267,7 +1412,9 @@ def process_flow(flow):
     if behavioral_detection is None:
         behavioral_detection = get_active_behavioral_attack(
             flow["src_ip"],
-            flow.get("dst_port")
+            flow["dst_ip"],
+            flow.get("dst_port"),
+            flow.get("protocol"),
         )
 
     # --------------------------------------------------------
@@ -1907,7 +2054,13 @@ def handle_packet(packet):
 
     if bruteforce_alert is not None:
         source_ip = bruteforce_alert["source_ip"]
-        mark_active_flows_as_attack(source_ip, "BruteForce")
+        mark_active_flows_as_attack(
+            source_ip,
+            bruteforce_alert["target_ip"],
+            "BruteForce",
+            protocol="TCP",
+            target_port=bruteforce_alert["target_port"],
+        )
 
         message = (
             "\n"
@@ -1939,7 +2092,12 @@ def handle_packet(packet):
 
     if http_dos_alert is not None:
         source_ip = http_dos_alert["source_ip"]
-        mark_active_flows_as_attack(source_ip, "HTTP DoS")
+        mark_active_flows_as_attack(
+            source_ip,
+            http_dos_alert["target_ip"],
+            "HTTP DoS",
+            protocol="TCP",
+        )
 
         message = (
             "\n"
@@ -1971,7 +2129,13 @@ def handle_packet(packet):
 
     if tcp_flood_alert is not None:
         source_ip = tcp_flood_alert["source_ip"]
-        mark_active_flows_as_attack(source_ip, "TCP Connection Flood")
+        mark_active_flows_as_attack(
+            source_ip,
+            tcp_flood_alert["target_ip"],
+            "TCP Connection Flood",
+            protocol="TCP",
+            target_port=tcp_flood_alert["target_port"],
+        )
 
         message = (
             "\n"
@@ -2003,7 +2167,12 @@ def handle_packet(packet):
 
     if udp_flood_alert is not None:
         source_ip = udp_flood_alert["source_ip"]
-        mark_active_flows_as_attack(source_ip, "UDP Flood")
+        mark_active_flows_as_attack(
+            source_ip,
+            udp_flood_alert["target_ip"],
+            "UDP Flood",
+            protocol="UDP",
+        )
 
         message = (
             "\n"
@@ -2035,7 +2204,12 @@ def handle_packet(packet):
 
     if icmp_flood_alert is not None:
         source_ip = icmp_flood_alert["source_ip"]
-        mark_active_flows_as_attack(source_ip, "ICMP Flood")
+        mark_active_flows_as_attack(
+            source_ip,
+            icmp_flood_alert["target_ip"],
+            "ICMP Flood",
+            protocol="ICMP",
+        )
 
         message = (
             "\n"
@@ -2130,18 +2304,17 @@ def handle_packet(packet):
         # mark this flow immediately.
         # ----------------------------------------------------
 
-        active_attack = (
-            get_active_behavioral_attack(
-                info["src_ip"],
-                info["dst_port"]
-            )
+        active_attack = get_active_behavioral_attack(
+            info["src_ip"],
+            info["dst_ip"],
+            info["dst_port"],
+            info["protocol"],
         )
 
-        if active_attack is not None:
-
-            flow[
-                "behavioral_detection"
-            ] = active_attack
+        if active_attack is not None and _should_replace_label(
+            flow.get("behavioral_detection"), active_attack
+        ):
+            flow["behavioral_detection"] = active_attack
 
 
 # ============================================================

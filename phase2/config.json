@@ -35,7 +35,6 @@
       "threshold": 25,
       "window_seconds": 5.0,
       "http_ports": [80, 443, 8080, 5000, 3000, 8000],
-      "fallback_http_ports": [80, 443, 8080, 5000, 3000],
       "http_methods": ["GET ", "POST ", "HEAD "]
     },
     "tcp_syn_flood": {

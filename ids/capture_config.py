@@ -149,7 +149,6 @@ BRUTEFORCE_LOGIN_KEYWORDS = tuple(
 HTTP_DOS_THRESHOLD = int(_DETECTORS_CFG["http_dos"]["threshold"])
 HTTP_DOS_WINDOW = float(_DETECTORS_CFG["http_dos"]["window_seconds"])
 HTTP_PORTS = set(_DETECTORS_CFG["http_dos"]["http_ports"])
-HTTP_DOS_FALLBACK_PORTS = set(_DETECTORS_CFG["http_dos"]["fallback_http_ports"])
 HTTP_DOS_METHODS = tuple(
     m.encode("utf-8") for m in _DETECTORS_CFG["http_dos"]["http_methods"]
 )

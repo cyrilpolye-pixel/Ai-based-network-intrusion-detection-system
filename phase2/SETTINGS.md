@@ -42,11 +42,10 @@ All detector thresholds, sliding-window sizes, flow timeouts, endpoint timeouts,
 | `detectors.bruteforce.threshold` | `8` | `ids/capture_config.py` | `ids/capture_config.py`, `ids/flow_cat.py` | Matching packet count required to flag BruteForce. |
 | `detectors.bruteforce.window_seconds` | `10.0` | `ids/capture_config.py` | `ids/capture_config.py`, `ids/flow_cat.py` | Sliding window for BruteForce attempts and `active_bruteforce` duration. |
 | `detectors.bruteforce.auth_service_ports` | `[8080, 80, 443, 21, 22, 23, 3389, 25, 110, 143]` | `ids/capture_config.py` | `ids/capture_config.py`, `ids/flow_cat.py` | Destination ports whose pure TCP SYN packets count as BruteForce attempts (also included in `allowed_ports` when `portscan_test_mode` is `false`). |
-| `detectors.bruteforce.login_payload_keywords` | `["post ", "/login", "password", "auth"]` | `ids/flow_cat.py` (`detect_bruteforce`) | `ids/capture_config.py`, `ids/flow_cat.py` | Case-insensitive substrings in TCP `Raw` payload that count as BruteForce attempts on any port. |
-| `detectors.http_dos.threshold` | `25` | `ids/capture_config.py` | `ids/capture_config.py`, `ids/flow_cat.py` | Matching packet count required to flag HTTP DoS. |
+| `detectors.bruteforce.login_payload_keywords` | `["post ", "/login", "password", "auth"]` | `ids/flow_cat.py` (`detect_bruteforce`) | `ids/capture_config.py`, `ids/flow_cat.py` | Case-insensitive payload keywords checked **only** on `http_ports` (`"auth"` uses word-boundary regex `\bauth\b` so `"author"` does not match). |
+| `detectors.http_dos.threshold` | `25` | `ids/capture_config.py` | `ids/capture_config.py`, `ids/flow_cat.py` | Matching HTTP request payload count required to flag HTTP DoS. |
 | `detectors.http_dos.window_seconds` | `5.0` | `ids/capture_config.py` | `ids/capture_config.py`, `ids/flow_cat.py` | Sliding window for HTTP DoS count and `active_http_dos` duration. |
-| `detectors.http_dos.http_ports` | `[80, 443, 8080, 5000, 3000, 8000]` | `ids/capture_config.py` | `ids/capture_config.py`, `ids/flow_cat.py` | Primary destination ports inspected by HTTP DoS detector (also included in `allowed_ports` when `portscan_test_mode` is `false`). |
-| `detectors.http_dos.fallback_http_ports` | `[80, 443, 8080, 5000, 3000]` | `ids/flow_cat.py` (`detect_http_dos`) | `ids/capture_config.py`, `ids/flow_cat.py` | Hardcoded secondary port set previously checked alongside `HTTP_PORTS` (preserved verbatim). |
+| `detectors.http_dos.http_ports` | `[80, 443, 8080, 5000, 3000, 8000]` | `ids/capture_config.py` | `ids/capture_config.py`, `ids/flow_cat.py` | Only destination ports inspected by HTTP DoS detector (hardcoded `fallback_http_ports` removed; all 5 former fallback ports are included here). |
 | `detectors.http_dos.http_methods` | `["GET ", "POST ", "HEAD "]` | `ids/flow_cat.py` (`detect_http_dos`) | `ids/capture_config.py`, `ids/flow_cat.py` | Case-sensitive TCP payload prefixes counted as HTTP requests. |
 | `detectors.tcp_syn_flood.threshold` | `30` | `ids/capture_config.py` | `ids/capture_config.py`, `ids/flow_cat.py` | Pure TCP SYN count required to flag TCP Connection Flood. |
 | `detectors.tcp_syn_flood.window_seconds` | `3.0` | `ids/capture_config.py` | `ids/capture_config.py`, `ids/flow_cat.py` | Sliding window for SYN count and `active_tcp_floods` duration. |
@@ -100,21 +99,19 @@ All six detectors live in `ids/flow_cat.py` and only run on packets that **first
    - On each packet, ports older than `5.0`s (`now - ts > 5.0`) are evicted; repeated SYNs to the same port refresh its timestamp without raising the count.
    - Fires when **at least `10` distinct destination ports** remain inside the `5.0`s window.
 
-2. **BruteForce (`detect_bruteforce`)**
-   - Counts **inbound TCP packets** that match **either**:
-     - a pure SYN (`SYN=1`, `ACK=0`) targeting a port in `auth_service_ports` (`8080, 80, 443, 21, 22, 23, 3389, 25, 110, 143`), **or**
-     - a packet with a TCP `Raw` payload (lowercased) containing any of `"post "`, `"/login"`, `"password"`, or `"auth"` — **on any destination port**.
+2. **BruteForce (`detect_bruteforce`)** *(updated for A5/A6)*
+   - Counts **inbound TCP packets** using mutually exclusive rules so fresh connections are counted **once**:
+     - On **`http_ports`** (`80, 443, 8080, 5000, 3000, 8000`): counts **only** TCP `Raw` payloads (lowercased) matching `login_payload_keywords` (`"post "`, `"/login"`, `"password"`, or word-boundary `\bauth\b` so `"author"`/`"authority"` do not match). Bare SYNs are ignored on HTTP ports.
+     - On **non-HTTP `auth_service_ports`** (`21, 22, 23, 25, 110, 143, 3389`): counts **only** pure TCP SYNs (`SYN=1`, `ACK=0`).
+   - Payloads on ports outside `auth_service_ports ∪ http_ports` are no longer scanned.
    - Groups timestamps in a list keyed by `(source_ip, dport)` and keeps timestamps where `now - t <= 10.0`s.
    - Fires when **at least `8` matching packets** are in the list.
-   - **Important counting detail:** A single HTTP `POST /login` over a fresh TCP connection sends both a SYN packet and a data packet matching `"post "`/`"/login"`, so it increments the counter **twice** (4 logins over new connections can trigger the threshold of 8).
 
-3. **HTTP DoS (`detect_http_dos`)**
-   - Counts **inbound TCP packets** targeting `http_ports` (`80, 443, 8080, 5000, 3000, 8000`) or `fallback_http_ports` (`80, 443, 8080, 5000, 3000`) that match **either**:
-     - a TCP `Raw` payload starting with `"GET "`, `"POST "`, or `"HEAD "` (case-sensitive), **or**
-     - a pure SYN (`SYN=1`, `ACK=0`).
-   - Groups timestamps in a list keyed by **`source_ip` only** (combined across all HTTP ports) and keeps timestamps where `now - t <= 5.0`s.
-   - Fires when **at least `25` matching packets** are in the list.
-   - **Important counting detail:** Each fresh HTTP request sends a SYN and a `GET`/`POST`/`HEAD` packet, counting **twice** (~13 requests can reach 25). Encrypted HTTPS (port 443) payloads are unreadable, so only SYNs count there.
+3. **HTTP DoS (`detect_http_dos`)** *(updated for A5/A7/A8)*
+   - Counts **inbound TCP packets** targeting **`http_ports`** (`80, 443, 8080, 5000, 3000, 8000`) whose TCP `Raw` payload starts with `"GET "`, `"POST "`, or `"HEAD "` (case-sensitive) **and** whose request path is **not** `/login` (or `/login/...`, handled by `detect_bruteforce()`).
+   - Bare SYNs are no longer counted (fixing double-counting and SYN-flood overlap). Encrypted HTTPS (port 443) payloads are unreadable, so HTTPS-only floods do not trigger HTTP DoS by payload; SYN floods on 443 still trigger `TCP Connection Flood`.
+   - Groups timestamps in a list keyed by **`(source_ip, target_ip)`** and keeps timestamps where `now - t <= 5.0`s.
+   - Fires when **at least `25` matching request packets** are in the list.
 
 4. **TCP Connection Flood (`detect_tcp_flood`)**
    - Counts **inbound TCP pure-SYN packets** (`SYN=1`, `ACK=0`).
@@ -141,6 +138,7 @@ Stated description:
 ### A. Discrepancies in "six sliding-window detectors"
 
 1. **Pre-filtering silently hides traffic from detectors when `portscan_test_mode = false`.**
+
    `packet_is_useful()` in `ids/flow_cat.py` runs *before* all six detectors. When `portscan_test_mode` is `false`, TCP/UDP packets whose `sport` and `dport` are outside `monitored_ports ∪ auth_service_ports ∪ http_ports` are dropped before reaching `detect_portscan`, `detect_tcp_flood`, `detect_udp_flood`, or payload-based `detect_bruteforce`. Only ICMP always bypasses this port filter.
 2. **Inbound-only direction filter.**
    All six detectors drop packets where `ip.dst != PC_IP` or `ip.src == PC_IP`. Outbound attacks, loopback/self-scans (`src == dst == PC_IP`), and routed traffic not addressed to `PC_IP` are never counted.
@@ -149,20 +147,20 @@ Stated description:
    - `detect_portscan()` does **not** check expiry inline on `active_portscans`; it relies on `cleanup_behavioral_trackers()`, which sleeps `1.0`s between sweeps, so PortScan alert suppression lasts roughly `5.0–6.0`s instead of strictly `5.0`s.
 4. **PortScan only counts TCP SYN scans.**
    FIN, NULL, XMAS, ACK, and UDP port scans are not counted.
-5. **Double-counting in BruteForce and HTTP DoS.**
-   Both detectors increment on pure SYN packets *and* matching HTTP payload packets. A single HTTP login or request over a new TCP connection counts as `2` packets.
-6. **BruteForce payload keywords match on any port and any substring.**
-   `"post "`, `"/login"`, `"password"`, and `"auth"` match case-insensitively anywhere in the TCP payload on any non-ignored port (when `portscan_test_mode = true`), including benign REST API `POST` calls or payloads containing `"auth"` (e.g., `"author"`).
-7. **HTTP DoS has a hardcoded fallback port set and misses non-GET/POST/HEAD traffic.**
-   `detect_http_dos()` checks `HTTP_PORTS` **and** `fallback_http_ports` (`{80, 443, 8080, 5000, 3000}`), so removing one of those five ports from `http_ports` alone would not disable it. It also ignores `PUT`/`DELETE`/`OPTIONS`, Slowloris partial-header continuation packets, and encrypted HTTPS payloads.
-8. **Cross-detector overlap on TCP SYN packets.**
-   A single SYN flood to port `80`, `443`, or `8080` feeds `detect_portscan` (distinct ports), `detect_bruteforce` (threshold 8 in 10s), `detect_http_dos` (threshold 25 in 5s), and `detect_tcp_flood` (threshold 30 in 3s) simultaneously. One attack can emit multiple different attack-type alerts.
-9. **Inconsistent precedence between `handle_packet()` and `get_active_behavioral_attack()`.**
-   - In `handle_packet()`, detectors run in order 1→6 (`PortScan`, `BruteForce`, `HTTP DoS`, `TCP Connection Flood`, `UDP Flood`, `ICMP Flood`), and each trigger calls `mark_active_flows_as_attack(source_ip, attack_type)`, overwriting earlier labels (**last match wins**).
-   - Immediately afterward (and at flow expiration), `get_active_behavioral_attack(source_ip, dst_port)` returns the **first** active detector in order 1→6 (**first match wins**, so `PortScan` always beats `BruteForce`, which beats `HTTP DoS`, etc.).
-10. **Over-broad flow tagging across ports, targets, and protocols.**
-    - `mark_active_flows_as_attack(source_ip, attack_type)` tags **every** active flow from `source_ip`, regardless of `dst_ip`, `dst_port`, or `protocol` (e.g., an unrelated UDP flow can be marked `PortScan`).
-    - `get_active_behavioral_attack()` ignores `target_ip` for `PortScan` and ignores `dst_port`/protocol for `HTTP DoS`, `UDP Flood`, and `ICMP Flood`.
+5. **Fixed — Double-counting in BruteForce and HTTP DoS.**
+   `detect_http_dos()` now counts only matching HTTP request payloads (no bare SYNs). `detect_bruteforce()` counts only login payloads on `http_ports` and only pure SYNs on non-HTTP `auth_service_ports`.
+6. **Fixed — BruteForce payload keywords on all ports and substring false positives.**
+   Payload keyword inspection is now restricted to `http_ports` (covering `80, 443, 8080, 5000, 3000, 8000`), and `"auth"` uses a word-boundary regex (`\bauth\b`) so `"author"`/`"authority"` do not match.
+7. **Fixed — Hardcoded HTTP fallback ports removed.**
+   `fallback_http_ports` was removed from `phase2/config.json`, `ids/capture_config.py`, and `ids/flow_cat.py`; `detect_http_dos()` now uses `http_ports` exclusively (which already contains `80, 443, 8080, 5000, 3000, 8000`). `PUT`/`DELETE`/`OPTIONS`, Slowloris partial headers, and encrypted HTTPS payloads remain outside this detector's scope.
+8. **Fixed — Cross-detector overlap on TCP SYN floods and `/login` bursts.**
+   Removing SYNs from `detect_http_dos()` and HTTP-port `detect_bruteforce()` ensures a single-port SYN flood triggers only `TCP Connection Flood` (and on non-HTTP auth ports, `TCP Connection Flood` outranks `BruteForce` via `BEHAVIORAL_PRIORITY`). Skipping `/login` paths in `detect_http_dos()` ensures `bruteforce_test.py` triggers only `BruteForce`.
+9. **Fixed — Consistent detector precedence (`BEHAVIORAL_PRIORITY`).**
+   `mark_active_flows_as_attack()`, `handle_packet()`, and `get_active_behavioral_attack()` now share one priority order: `TCP Connection Flood > PortScan > HTTP DoS > BruteForce > UDP Flood > ICMP Flood`. Lower-priority alerts no longer overwrite higher-priority labels.
+10. **Fixed — Flow tagging scoped by `(src_ip, dst_ip, protocol, dst_port)`.**
+    `active_http_dos`, `active_udp_floods`, and `active_icmp_floods` (and their trackers) are now keyed by `(source_ip, target_ip)`. Both `mark_active_flows_as_attack()` and `get_active_behavioral_attack()` check matching `src_ip`, `dst_ip`, `protocol`, and (for `BruteForce`, `TCP Connection Flood`, and `HTTP DoS`) `dst_port`.
+11. **Added — Dynamic `PC_IP` refresh for hotspot switching.**
+    `refresh_pc_ip()` runs inside `cleanup_behavioral_trackers()` (every `1.0`s, off the packet hot path) and updates `PC_IP` if the active LAN/hotspot IP changes (ignoring transient `127.x.x.x` fallbacks). *Caveat: if switching to a **different network adapter** (e.g., Wi-Fi to Ethernet), restart `flow_cat.py` so Scapy rebinds `AsyncSniffer` to the new interface.*
 
 ### B. Discrepancies in "behavioural detection overrides the CNN label"
 
