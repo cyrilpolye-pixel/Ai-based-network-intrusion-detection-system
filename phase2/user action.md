@@ -21,14 +21,12 @@ This file tracks every action, confirmation, or manual step needed from **you** 
 
 ## 2. Upcoming Actions (After Tasks 2–4 Are Built)
 
-- [ ] **Task 2 — Install `matplotlib` (needed for confusion matrix PNG):** My automatic `pip install matplotlib` hit an SSL certificate verification error (`SSLCertVerificationError`) on your current network/proxy, so I did **not** bypass SSL. On a network without that SSL block (or once your proxy certificate is configured), run:
-  `ids\.venv\Scripts\python.exe -m pip install matplotlib`
-  Then generate the PNG in ~1 second from the saved metrics JSON:
-  `ids\.venv\Scripts\python.exe phase2\eval_cicids.py --plot-from-metrics phase2\results\cicids_metrics.json`
-
-- [ ] **Task 2 — Run full CICIDS2017 offline evaluation** (measured local CPU speed: ~803 rows/s with `batch_size=1024`, ~55–65 min for all ~2.83M rows across 8 CSVs; run when your PC is plugged in or tell me to launch it in the background):
-  `ids\.venv\Scripts\python.exe phase2\eval_cicids.py --data-path ids\data --output-dir phase2\results`
-  Outputs: `phase2/results/cicids_predictions.csv`, `phase2/results/cicids_metrics.json`, and (once `matplotlib` is installed) `phase2/results/cicids_confusion_matrix.png`.
+- [ ] **Task 2 — Run full CICIDS2017 offline evaluation** (measured local CPU speed: ~803 rows/s with `batch_size=1024`, ~55–65 min for all ~2.83M rows across 8 CSVs; run from the **project root** `C:\Users\anna\projects\ainids` when plugged in — since `matplotlib` is now installed, this generates the CSV, JSON, **and** PNG in one shot):
+  ```powershell
+  cd C:\Users\anna\projects\ainids
+  ids\.venv\Scripts\python.exe phase2\eval_cicids.py --data-path ids\data --output-dir phase2\results
+  ```
+  Outputs: `phase2/results/cicids_predictions.csv`, `phase2/results/cicids_metrics.json`, and `phase2/results/cicids_confusion_matrix.png`.
 
 - [ ] **Task 2 — Note ML provenance in your IEEE paper:** Disclose that the pretrained 1D-CNN models (`cnn1d_binary.pth`, `cnn1d_attacks_only.pth`), `scaler.pkl`, `label_encoder_attacks.pkl`, and `ids/app.py` come from an external Hugging Face repository whose exact training specs and train/test split are unknown (do not claim verified unseen test-set performance unless you also know the split).
 - [ ] **Task 3 — Check your PC's current hotspot IP each session** (since it changes across hotspots) and pass it via `--target <ip>` to attack scripts and record it in `phase2/run_log.csv`.
@@ -55,4 +53,5 @@ This file tracks every action, confirmation, or manual step needed from **you** 
 - [x] Requested Task 1 execution — completed (`phase2/config.json` and `phase2/SETTINGS.md` created; Python & Node defaults verified).
 - [x] Requested `task2 plan.md`, `task3 plan.md`, `task4 plan.md`, and `user action.md` — created inside `phase2/`.
 - [x] Confirmed ML provenance (external Hugging Face repo; exact training specs/split unknown), `Web Attack` label normalization, terminal-based CICIDS2017 evaluation, dynamic mobile hotspot IPs (private-only guard + `--target`), and to wait before executing Tasks 2–4.
-- [x] Requested Task 2 execution — `phase2/eval_cicids.py` created, parity-verified against `ids/app.py` (0 mismatches), and smoke-tested on real CSVs.
+- [x] Requested Task 2 execution — `phase2/eval_cicids.py` created, parity-verified against `ids/app.py` (0 mismatches), smoke-tested on real CSVs, and `matplotlib` PNG rendering verified.
+- [x] Installed `matplotlib` in `ids\.venv`.
