@@ -85,6 +85,8 @@ const receiveAttack = async (req, res) => {
       label: type,
       prediction: type,
       confidence: BEHAVIORAL_CONFIDENCE,
+      cnn_prediction: null,
+      detection_method: "Behavioral Detection",
     });
 
     const alert = await Alert.create({
@@ -172,6 +174,8 @@ const receivePortScan = async (req, res) => {
       label: "PortScan",
       prediction: "PortScan",
       confidence: BEHAVIORAL_CONFIDENCE,
+      cnn_prediction: null,
+      detection_method: "PortScan Scanner",
     });
 
     // Create intrusion alert
@@ -330,6 +334,7 @@ const receiveLiveFlow = async (req, res) => {
       attack_type,
       confidence,
       is_attack,
+      cnn_prediction,
       detection_method,
     } = req.body;
 
@@ -359,6 +364,7 @@ const receiveLiveFlow = async (req, res) => {
       label: label || (isAttack ? attackName : "BENIGN"),
       prediction: isAttack ? attackName : "BENIGN",
       attack_type: isAttack ? attackName : "BENIGN",
+      cnn_prediction: cnn_prediction || null,
       confidence: Number(confidence || (isAttack ? FALLBACK_CONFIDENCE_ATTACK : FALLBACK_CONFIDENCE_BENIGN)),
       is_attack: isAttack,
       detection_method: detection_method || "ML/CNN",
@@ -388,6 +394,8 @@ const receiveLiveFlow = async (req, res) => {
           label: label || (isAttack ? attackName : "BENIGN"),
           prediction: isAttack ? attackName : "BENIGN",
           confidence: Number(confidence || (isAttack ? FALLBACK_CONFIDENCE_ATTACK : FALLBACK_CONFIDENCE_BENIGN)),
+          cnn_prediction: cnn_prediction || null,
+          detection_method: detection_method || "ML/CNN",
         });
 
         if (isAttack) {

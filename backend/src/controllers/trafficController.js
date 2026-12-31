@@ -384,13 +384,15 @@ const syncCsvToMongo = async (req, res) => {
         const packets = Math.max(1, fwdPackets + bwdPackets);
 
         const prediction = (
-          cols[hMap["prediction"]] ||
           cols[hMap["attack_type"]] ||
+          cols[hMap["prediction"]] ||
           cols[hMap["label"]] ||
           "BENIGN"
         ).trim();
 
         const label = (cols[hMap["label"]] || prediction || "BENIGN").trim();
+        const cnn_prediction = (cols[hMap["prediction"]] || "").trim() || null;
+        const detection_method = (cols[hMap["detection_method"]] || "").trim() || null;
         const confidence = Number(cols[hMap["confidence"]] || FALLBACK_CONFIDENCE_CSV_SYNC);
 
         rowsToInsert.push({
@@ -406,6 +408,8 @@ const syncCsvToMongo = async (req, res) => {
           label,
           prediction,
           confidence,
+          cnn_prediction,
+          detection_method,
         });
       }
 

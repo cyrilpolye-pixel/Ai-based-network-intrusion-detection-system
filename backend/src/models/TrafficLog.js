@@ -46,6 +46,16 @@ const trafficLogSchema = new mongoose.Schema(
       type: Number,
       default: 0,
     },
+
+    cnn_prediction: {
+      type: String,
+      default: null,
+    },
+
+    detection_method: {
+      type: String,
+      default: null,
+    },
   },
   {
     timestamps: true,

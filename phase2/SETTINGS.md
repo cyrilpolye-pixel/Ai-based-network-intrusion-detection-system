@@ -181,10 +181,10 @@ Stated description:
 |---|---|---|
 | Daily CSV (`ids/Outputs/output-DD-MM-YY.csv`) | **Yes** (`prediction` = CNN, `attack_type` = final) | `confidence` saves **only the CNN confidence** (not `1.0` when overridden by behavioral detection). Stage 1 `binary_confidence` is discarded. ML errors appear as `UNKNOWN`. |
 | Text log (`ids/flow_output.txt`) | **Yes** | Prints separate `BEHAVIORAL DETECTION`, `CNN ML PREDICTION`, and `FINAL NIDS DETECTION` sections (with raw CNN dict nested inside `final_detection["cnn_prediction"]` when overridden). |
-| Socket.IO `live-traffic` payload (`create_live_payload()`) | **No** | Sets `label`, `prediction`, and `attack_type` all to the **same** post-override label. The raw CNN prediction is overwritten and lost. |
-| MongoDB `TrafficLog` via `send_flow_to_backend()` -> `receiveLiveFlow` | **No** | `label` and `prediction` are both set to the **same** post-override label. The `TrafficLog` Mongoose schema has no `cnn_prediction` or `detection_method` fields. |
-| MongoDB `TrafficLog` via `syncCsvToMongo()` (`backend/src/controllers/trafficController.js`) | **No** (inverted!) | Reads `cols["prediction"]` first (`prediction \|\| attack_type \|\| label`), which is the **CNN column** in the daily CSV — so behavioral overrides in `attack_type` are **ignored** on CSV import, and `detection_method` is dropped. |
-| Direct behavioral alerts (`receiveAttack`, `receivePortScan`) | **No** | No CNN prediction exists; `label` and `prediction` are both set to the behavioral `attack_type`. |
+| Socket.IO `live-traffic` payload (`create_live_payload()`) | **Yes (fixed)** | Keeps `prediction` / `label` / `attack_type` as the final post-override label (so UI/stats stay intact) and adds `cnn_prediction` (raw CNN guess) alongside `detection_method`. |
+| MongoDB `TrafficLog` via `send_flow_to_backend()` -> `receiveLiveFlow` | **Yes (fixed)** | `TrafficLog` now saves optional `cnn_prediction` and `detection_method` alongside the final `prediction` / `label`, without storing the 78 raw features (benign ~15% sampling preserved). |
+| MongoDB `TrafficLog` via `syncCsvToMongo()` (`backend/src/controllers/trafficController.js`) | **Yes (fixed)** | Reads `attack_type` before `prediction` for the final label, and saves raw `cols["prediction"]` into `cnn_prediction` plus `cols["detection_method"]` into `detection_method`. |
+| Direct behavioral alerts (`receiveAttack`, `receivePortScan`) | **No** | No CNN prediction exists; `cnn_prediction` is stored as `null` and `detection_method` is saved (`"Behavioral Detection"` / `"PortScan Scanner"`). |
 
 ### D. Other Evaluation-Relevant Inconsistencies Found
 

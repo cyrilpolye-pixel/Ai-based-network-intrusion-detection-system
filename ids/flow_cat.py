@@ -1813,6 +1813,10 @@ def create_live_payload(flow, prediction, final_detection):
     if "is_attack" not in source and attack_type.upper() not in ("BENIGN", "NORMAL", "UNKNOWN", ""):
         is_attack = True
 
+    raw_cnn_prediction = "UNKNOWN"
+    if isinstance(prediction, dict):
+        raw_cnn_prediction = prediction.get("attack_type") or "UNKNOWN"
+
     final_label = attack_type if is_attack else "BENIGN"
 
     return {
@@ -1830,6 +1834,7 @@ def create_live_payload(flow, prediction, final_detection):
         "label": final_label,
         "prediction": final_label,
         "attack_type": final_label,
+        "cnn_prediction": raw_cnn_prediction,
         "confidence": confidence,
         "is_attack": is_attack,
         "detection_method": detection_method,
