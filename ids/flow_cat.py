@@ -1652,18 +1652,9 @@ def process_flow(flow):
     )
 
 
-# Create compact payload for Live Monitoring
-    live_payload = create_live_payload(
-        flow,
-        prediction,
-        final_detection
-    )
-# Send compact payload to the React Live Monitoring page
-    send_live_monitor(live_payload)
-# --------------------------------------------------------
-# Send completed flow to Node.js backend
-# --------------------------------------------------------
-
+    # Send completed flow ONCE to Node.js backend (/api/detections/live-flow),
+    # which emits Socket.IO live-traffic AND persists to MongoDB.
+    # (Removes previous duplicate call to send_live_monitor — fixes B2.)
     send_flow_to_backend(
         flow,
         prediction,
@@ -1798,35 +1789,31 @@ def send_attack_to_backend(attack_alert):
 
 def create_live_payload(flow, prediction, final_detection):
     """
-    Create a compact payload for Live Monitoring.
+    Create a compact payload for Live Monitoring and backend ingestion.
 
-    The ML model still uses all 78 features internally.
-    The frontend receives only the information needed for monitoring.
+    Uses final_detection (which already merges CNN prediction and any
+    late behavioral override from process_flow — fixes B1) so the CSV,
+    Socket.IO live feed, and MongoDB always agree on the final label.
     """
 
-    attack_type = "BENIGN"
-    confidence = 0.0
-    is_attack = False
+    source = (
+        final_detection
+        if isinstance(final_detection, dict)
+        else prediction
+        if isinstance(prediction, dict)
+        else {}
+    )
 
-    if isinstance(prediction, dict):
-        attack_type = prediction.get("attack_type") or "BENIGN"
-        confidence = float(prediction.get("confidence", 0) or 0)
-        is_attack = bool(prediction.get("is_attack", False))
+    attack_type = source.get("attack_type") or "BENIGN"
+    confidence = float(source.get("confidence", 0) or 0)
+    is_attack = bool(source.get("is_attack", False))
+    detection_method = source.get("detection_method") or "CNN"
 
-    # Behavioral detection overrides ML result
-    beh = flow.get("behavioral_detection")
-    if beh:
-        attack_type = beh
-        confidence = BEHAVIORAL_CONFIDENCE
+    # Guard against partial/legacy dicts without is_attack set
+    if "is_attack" not in source and attack_type.upper() not in ("BENIGN", "NORMAL", "UNKNOWN", ""):
         is_attack = True
 
-    detection_method = "CNN"
-
-    if isinstance(final_detection, dict):
-        detection_method = (
-            final_detection.get("detection_method")
-            or detection_method
-        )
+    final_label = attack_type if is_attack else "BENIGN"
 
     return {
         "source_ip": flow["src_ip"],
@@ -1840,9 +1827,9 @@ def create_live_payload(flow, prediction, final_detection):
         "duration": flow["last_time"] - flow["first_time"],
         "bytes": sum(len(packet) for packet in flow["packets"]),
         "packets": len(flow["packets"]),
-        "label": attack_type if is_attack else "BENIGN",
-        "prediction": attack_type if is_attack else "BENIGN",
-        "attack_type": attack_type if is_attack else "BENIGN",
+        "label": final_label,
+        "prediction": final_label,
+        "attack_type": final_label,
         "confidence": confidence,
         "is_attack": is_attack,
         "detection_method": detection_method,
@@ -1851,9 +1838,10 @@ def create_live_payload(flow, prediction, final_detection):
 
 def send_live_monitor(payload):
     """
-    Send compact flow information to the Live Monitoring system.
-    This endpoint only emits Socket.IO data and does not store
-    the live stream in MongoDB.
+    Deprecated alias kept for compatibility.
+    Note: BACKEND_FLOW_URL (/api/detections/live-flow) BOTH emits Socket.IO
+    data and persists attacks (plus sampled benign flows) to MongoDB.
+    process_flow() now calls send_flow_to_backend() once per flow.
     """
 
     try:
@@ -1875,69 +1863,17 @@ def send_live_monitor(payload):
 
 def send_flow_to_backend(flow, prediction, final_detection):
     """
-    Send a completed network flow to the Node.js backend
-    so it can be stored and displayed in Live Monitoring.
+    Send a completed network flow once to the Node.js backend
+    so it can be emitted over Socket.IO and stored in MongoDB
+    using the unified final detection label (fixes B1 & B2).
     """
 
     try:
-        attack_type = None
-        confidence = 0
-        is_attack = False
-
-        if isinstance(prediction, dict):
-            attack_type = prediction.get("attack_type")
-            confidence = float(
-                prediction.get("confidence", 0) or 0
-            )
-            is_attack = bool(
-                prediction.get("is_attack", False)
-            )
-
-        # Behavioral detection overrides CNN result
-        beh = flow.get("behavioral_detection")
-        if beh:
-            attack_type = beh
-            confidence = BEHAVIORAL_CONFIDENCE
-            is_attack = True
-
-        payload = {
-            "source_ip": flow["src_ip"],
-            "target_ip": flow["dst_ip"],
-            "source_port": flow["src_port"],
-            "target_port": flow["dst_port"],
-            "protocol": flow["protocol"],
-            "timestamp": datetime.fromtimestamp(
-                flow["first_time"]
-            ).isoformat(),
-            "duration": (
-                flow["last_time"]
-                - flow["first_time"]
-            ),
-            "bytes": sum(
-                len(packet)
-                for packet in flow["packets"]
-            ),
-            "packets": len(flow["packets"]),
-            "label": (
-                attack_type
-                if is_attack
-                else "BENIGN"
-            ),
-            "prediction": (
-                attack_type
-                if is_attack
-                else "BENIGN"
-            ),
-            "confidence": confidence,
-            "is_attack": is_attack,
-            "detection_method": (
-                final_detection.get(
-                    "detection_method"
-                )
-                if isinstance(final_detection, dict)
-                else "CNN"
-            ),
-        }
+        payload = create_live_payload(
+            flow,
+            prediction,
+            final_detection,
+        )
 
         response = requests.post(
             BACKEND_FLOW_URL,

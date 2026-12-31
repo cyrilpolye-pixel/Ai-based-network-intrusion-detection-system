@@ -1,4 +1,8 @@
 const Setting = require("../models/Setting");
+const TrafficLog = require("../models/TrafficLog");
+const Alert = require("../models/Alert");
+const Prediction = require("../models/Prediction");
+const { getIO } = require("../socket/socket");
 const CONFIG = require("../../../phase2/config.json");
 const ML_CFG = CONFIG.ml_and_confidence;
 
@@ -151,9 +155,46 @@ const unblockIP = async (req, res) => {
   }
 };
 
+// Clear all operational MongoDB telemetry data (preserves Users & Settings)
+const clearDatabase = async (req, res) => {
+  try {
+    const [trafficResult, alertResult, predictionResult] = await Promise.all([
+      TrafficLog.deleteMany({}),
+      Alert.deleteMany({}),
+      Prediction.deleteMany({}),
+    ]);
+
+    const deleted = {
+      trafficLogs: trafficResult.deletedCount || 0,
+      alerts: alertResult.deletedCount || 0,
+      predictions: predictionResult.deletedCount || 0,
+    };
+    const totalDeleted =
+      deleted.trafficLogs + deleted.alerts + deleted.predictions;
+
+    try {
+      const io = getIO();
+      io.emit("dashboard-update", { type: "database-cleared", deleted });
+    } catch {}
+
+    return res.status(200).json({
+      success: true,
+      message: `Cleared ${totalDeleted} MongoDB record(s) (${deleted.trafficLogs} traffic logs, ${deleted.alerts} alerts, ${deleted.predictions} predictions). User accounts and settings were preserved.`,
+      deleted,
+    });
+  } catch (error) {
+    console.error("Error clearing database:", error);
+    return res.status(500).json({
+      success: false,
+      message: error.message || "Failed to clear MongoDB database data.",
+    });
+  }
+};
+
 module.exports = {
   getSettings,
   updateSettings,
   blockIP,
   unblockIP,
+  clearDatabase,
 };

@@ -42,6 +42,7 @@ export default function Settings() {
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [clearingDb, setClearingDb] = useState(false);
   const [message, setMessage] = useState("");
   const [messageTone, setMessageTone] = useState<"success" | "error" | "info">("info");
 
@@ -185,6 +186,30 @@ export default function Settings() {
       showFeedback(`IP ${ip} removed from blocklist.`, "success");
     } catch (err: any) {
       showFeedback(err.response?.data?.message || "Failed to unblock IP.", "error");
+    }
+  };
+
+  // Clear operational MongoDB data (TrafficLogs, Alerts, Predictions)
+  const handleClearDatabase = async () => {
+    const confirmed = window.confirm(
+      "Are you sure you want to permanently delete ALL traffic logs, alerts, and ML predictions from MongoDB?\n\nUser accounts and system settings will be kept. CSV files in ids/Outputs/ are NOT affected."
+    );
+    if (!confirmed) return;
+
+    try {
+      setClearingDb(true);
+      const res = await api.delete("/settings/clear-database");
+      showFeedback(
+        res.data?.message || "All MongoDB telemetry data cleared successfully.",
+        "success"
+      );
+    } catch (err: any) {
+      showFeedback(
+        err.response?.data?.message || "Failed to clear MongoDB database data.",
+        "error"
+      );
+    } finally {
+      setClearingDb(false);
     }
   };
 
@@ -434,6 +459,24 @@ export default function Settings() {
                 </div>
               )}
             </div>
+          </div>
+
+          <div className="settings-card danger-zone-card">
+            <h2 className="settings-section-title danger-zone-title">Danger Zone</h2>
+            <p className="danger-zone-description">
+              Permanently delete all stored <strong>TrafficLogs</strong>,{" "}
+              <strong>Alerts</strong>, and <strong>Predictions</strong> from MongoDB
+              to start with a clean dashboard. User accounts, system settings, and
+              daily CSV files in <code>ids/Outputs/</code> are preserved.
+            </p>
+            <button
+              type="button"
+              onClick={handleClearDatabase}
+              disabled={clearingDb}
+              className="clear-db-btn"
+            >
+              {clearingDb ? "Clearing Database..." : "Clear All MongoDB Data"}
+            </button>
           </div>
         </div>
       </div>

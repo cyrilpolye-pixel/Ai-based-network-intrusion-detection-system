@@ -164,10 +164,10 @@ Stated description:
 
 ### B. Discrepancies in "behavioural detection overrides the CNN label"
 
-1. **`create_live_payload()` and `send_flow_to_backend()` miss late behavioral overrides.**
-   In `process_flow()`, `final_detection` checks `flow.get("behavioral_detection")` **and falls back** to `get_active_behavioral_attack(flow["src_ip"], flow.get("dst_port"))`. However, `create_live_payload()` and `send_flow_to_backend()` check **only** `flow.get("behavioral_detection")`. If an attack became active *after* the flow's last packet arrived (before flow expiration), the CSV records the behavioral attack, while the live feed and MongoDB receive the CNN label paired with `detection_method: "Behavioral ... Detection"`.
-2. **Duplicate POST to `/api/detections/live-flow` per flow.**
-   `process_flow()` calls both `send_live_monitor(live_payload)` and `send_flow_to_backend(...)`, and both POST to `BACKEND_FLOW_URL` (`http://127.0.0.1:5000/api/detections/live-flow`). Contrary to `send_live_monitor()`'s docstring (*"does not store the live stream in MongoDB"*), `receiveLiveFlow` saves 100% of attacks (and ~15% of benign flows) to MongoDB, so every attack flow is persisted and alerted **twice** via this path.
+1. **Fixed — `create_live_payload()` and `send_flow_to_backend()` now use `final_detection`.**
+   Both functions read `attack_type`, `is_attack`, `confidence`, and `detection_method` directly from `final_detection` (which already includes the late `get_active_behavioral_attack()` fallback from `process_flow()`), keeping the daily CSV, Socket.IO live feed, and MongoDB synchronized on the final label.
+2. **Fixed — Duplicate POST to `/api/detections/live-flow` removed.**
+   `process_flow()` now calls `send_flow_to_backend()` **once** per completed flow instead of calling both `send_live_monitor()` and `send_flow_to_backend()` against the same endpoint. (`send_live_monitor()` is retained only as a deprecated helper with a corrected docstring.)
 3. **Direct behavioral alerts bypass the CNN completely.**
    `send_portscan_to_backend()` and `send_attack_to_backend()` fire immediately from `handle_packet()` without waiting for flow expiration or querying the CNN.
 4. **No CNN confidence cutoff is enforced.**
