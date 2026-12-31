@@ -14,7 +14,7 @@ Ensure every attack simulation script in `ids/attack/` **only targets the privat
 |---|---|---|---|
 | `ids/attack/portscan_test.py` | `TARGET_IP = "172.16.12.190"` (`#TARGET_IP = "192.168.43.31"` commented) | TCP `connect_ex` ports `1..20`, delay `0.05`s | No CLI args |
 | `ids/attack/bruteforce_test.py` | `PC_IP = "172.16.12.190"` (`#TARGET_IP = "192.168.43.31"` commented) | HTTP `POST /login`, `30` attempts, delay `0.15`s | Uses `PC_IP`, not `TARGET_IP` |
-| `ids/attack/http_dos_test.py` | `TARGET_IP = "172.16.12.190"` | HTTP `GET /`, `40` requests, delay `0.05`s | No CLI args |
+| `ids/attack/http_dos_test.py` | `TARGET_IP = "172.16.12.190"` | HTTP `GET /`, `40` requests, delay `0.05`s | Opens 40 fresh TCP sockets without `requests.Session()` (~40 SYNs/2s → also trips `TCP Connection Flood`) |
 | `ids/attack/tcp_flood_test.py` | `TARGET_IP = "172.16.12.190"` | TCP `connect_ex` port `8080`, `45` SYNs, delay `0.03`s | Comment says "within 5 seconds" (config window is `3.0`s) |
 | `ids/attack/udp_flood_test.py` | `TARGET_IP = "172.16.12.190"` | UDP port `9999`, `50` datagrams, delay `0.02`s | Comment says "within 5 seconds" (config window is `3.0`s) |
 | `ids/attack/icmp_flood_test.py` | `TARGET_IP = "172.16.12.190"` | `subprocess` `ping` (`-n 30 -w 500` on Windows, `-c 30 -i 0.1` on Linux) | **Important caveat:** Windows `ping` sends ~1 echo/sec, so 30 pings takes ~30s and may **not** exceed `ICMP_FLOOD_THRESHOLD = 20 / 3.0s`! Flag to user. |
@@ -42,11 +42,10 @@ Create one small stdlib-only helper (`ipaddress`, `socket`, `argparse`, `sys`, `
    - Note: `icmp_flood_test.py` must pass the validated literal IPv4 string (`str(addr)`) to `ping` — never an unvalidated hostname or shell string (`shell=False`, already used).
 
 ## Implementation Steps
-1. Wait for user's allowed private test IP / subnet(s) in `phase2/user action.md`.
-2. Add optional `"safety": { "allowed_test_networks": [...], "require_allowlist": true }` block to `phase2/config.json` (only when executing Task 4; keep default strictly non-public).
-3. Create `ids/attack/target_guard.py`.
-4. Update all 6 attack scripts (`portscan_test.py`, `bruteforce_test.py`, `http_dos_test.py`, `tcp_flood_test.py`, `udp_flood_test.py`, `icmp_flood_test.py`) to call `validate_target(...)` right at startup.
-5. Leave `bruteforce_server.py` untouched (document in `phase2/SETTINGS.md` / `README.md` that it is the passive Flask receiver binding `0.0.0.0:8080`, or bind to target IP only if user requests).
+1. Add optional `"safety": { "allowed_test_networks": [] }` block to `phase2/config.json` (empty by default for dynamic hotspot flexibility; always blocks public/non-private IPs).
+2. Create `ids/attack/target_guard.py`.
+3. Update all 6 attack scripts (`portscan_test.py`, `bruteforce_test.py`, `http_dos_test.py`, `tcp_flood_test.py`, `udp_flood_test.py`, `icmp_flood_test.py`) to call `validate_target(...)` right at startup.
+4. Leave `bruteforce_server.py` untouched (passive Flask receiver binding `0.0.0.0:8080`).
 
 ## Verification Plan
 - Run a safe unit test (no network packets sent!) verifying `target_guard.validate_target(...)`:
@@ -57,6 +56,5 @@ Create one small stdlib-only helper (`ipaddress`, `socket`, `argparse`, `sys`, `
   - **Allows** the exact user-specified private IP/subnet.
 - Run each of the 6 scripts with `--target 8.8.8.8` and confirm each exits immediately with code `2` and `[SAFETY BLOCK]` before opening any connection.
 
-## Decisions Confirmed by User
-- **Dynamic hotspot IPs:** Because the user connects the PC through different mobile hotspots (IP changes across sessions), allow RFC1918 private networks + loopback by default via `--target <ip>`, **always block all public/non-private IPs**, and support an optional `allowed_test_networks` lock in `phase2/config.json`.
-- **Optional open item:** `ids/attack/icmp_flood_test.py` on Windows uses `ping -n 30 -w 500` (~1 packet/s), which is slower than `ICMP_FLOOD_THRESHOLD = 20 / 3.0s`. Confirm whether to keep as-is or discuss a faster controlled sender for ICMP testing.
+## Open Items
+- Confirm whether `icmp_flood_test.py` should stay as-is (Windows `ping` ~1 pkt/s is slower than `ICMP_FLOOD_THRESHOLD = 20 / 3.0s`) and whether `http_dos_test.py` should reuse `requests.Session()` (keep-alive) to avoid tripping `TCP Connection Flood` during live tests.

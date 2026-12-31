@@ -22,8 +22,8 @@ Create reproducible ground-truth logging and offline analysis tooling for live A
     - `confidence` = CNN confidence only (`0` on `UNKNOWN`)
     - `detection_method` = `"CNN"` or `"Behavioral <AttackName> Detection"`
 - **Timestamp format in daily CSVs:** ISO-8601 local time to second precision, e.g., `2026-10-11T22:37:43` (`datetime.now().isoformat(timespec="seconds")`), recorded **at flow export time** (after `FLOW_TIMEOUT = 3.0`s + up to `1.0`s poll delay — i.e., ~3–4s after the last packet of the flow!).
-- **Important nuance from Task 1 (`phase2/SETTINGS.md`):**
-  - Do **not** use MongoDB `TrafficLog` for live metrics because `receiveLiveFlow` randomly samples only ~15% of benign flows and overwrites `prediction` with the final label. Use the daily flow CSV exports exclusively.
+- **Important nuance (see [`PHASE2_LOG.md`](./PHASE2_LOG.md) & [`SETTINGS.md`](./SETTINGS.md)):**
+  - Do **not** use MongoDB `TrafficLog` for live evaluation counts (MongoDB downsamples ~85% of benign flows, and historical data prior to B1/B2/C fixes contained duplicate/mismatched records). Use daily flow CSV exports exclusively.
   - Because `detection_method` distinguishes `"CNN"` vs `"Behavioral ... Detection"`, we can reconstruct **all three configurations** cleanly from every CSV row:
     1. **CNN only:** positive if `prediction` is not in `{"BENIGN", "NORMAL", "UNKNOWN", ""}` (report `UNKNOWN` / ML-error flow counts separately!).
     2. **Behavioural only:** positive if `detection_method` starts with `"Behavioral"` (label = `attack_type`).
@@ -85,6 +85,5 @@ Create reproducible ground-truth logging and offline analysis tooling for live A
   - Overlapping run detection & malformed timestamp errors.
 - Test running `analyze_live.py` on the empty `phase2/run_log.csv` template to verify it handles zero runs gracefully without inventing numbers.
 
-## Open Items / Dependencies
-- User fills in `phase2/run_log.csv` manually during live testing and copies/freezes raw flow CSVs into `phase2/raw/` (see `phase2/user action.md`).
-- Confirm desired default `--grace-seconds` (recommend `5.0`s to account for `FLOW_TIMEOUT=3.0`s + `1.0`s polling sweep, and disclose exact value in the paper).
+## Open Items
+- Confirm desired default `--grace-seconds` (proposed: `5.0`s for `FLOW_TIMEOUT = 3.0`s + `1.0`s poll delay). Manual data-collection steps live in [`user action.md`](./user%20action.md).

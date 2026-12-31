@@ -1,57 +1,29 @@
 # User Action Checklist (Phase 2)
 
-This file tracks every action, confirmation, or manual step needed from **you** so nothing gets missed. I will update it as we complete each task.
+Actionable steps and confirmations needed from **you**. Completed engineering history lives in [`PHASE2_LOG.md`](./PHASE2_LOG.md); settings and audit status live in [`SETTINGS.md`](./SETTINGS.md).
 
 ---
 
-## 1. Needed From You Now (Before Executing Tasks 2–4)
+## 1. Quick Confirmations (Optional, Before Tasks 3 & 4)
 
-- [ ] **Task 1 review (optional):** Read Section 3 of [`phase2/SETTINGS.md`](./SETTINGS.md) and decide:
-  - Keep existing code bugs **as-is** for an unmodified baseline evaluation? *(Recommended if your paper reports the system as originally built.)*
-  - **Or** fix specific bugs first (e.g., duplicate POST to `/api/detections/live-flow`, late-override mismatch in `create_live_payload()`/`send_flow_to_backend()`, `syncCsvToMongo()` ignoring `attack_type`, `aiThreshold` not enforced)?
-  
-- [ ] **Task 1 git state:** Review `git status -s` (Task 1 files appeared staged after editing). Commit when ready, or run `git restore --staged .` if you want them unstaged.
-
-- [ ] **Task 4 optional question (`icmp_flood_test.py`):** On Windows, `ping -n 30 -w 500` sends ~1 echo/second, which is slower than `ICMP_FLOOD_THRESHOLD = 20 / 3.0s`. Let me know if you run the attacker from Linux/phone or want to keep `icmp_flood_test.py` as-is.
-
-
-- [ ] **Task 3 optional setting:** Confirm grace window for `analyze_live.py` (default proposed: `5.0`s after each run's `end_time` to catch flows exported after `FLOW_TIMEOUT = 3.0`s + `1.0`s polling delay).
+- [ ] **Task 3 — Grace window:** Confirm default `--grace-seconds` for `analyze_live.py` (proposed: `5.0`s after each run's `end_time` to catch flows flushed after `FLOW_TIMEOUT = 3.0`s + `1.0`s poll delay).
+- [ ] **Task 4 — `icmp_flood_test.py`:** Keep Windows `ping -n 30 -w 500` (~1 pkt/s, slower than `ICMP_FLOOD_THRESHOLD = 20 / 3.0s`) as-is, or adjust it when running Task 4?
+- [ ] **Task 4 — `http_dos_test.py`:** Switch to `requests.Session()` (keep-alive) so it tests pure `HTTP DoS` without also triggering `TCP Connection Flood` (40 fresh SYNs in ~2.0s), or keep as-is?
 
 ---
 
-## 2. Upcoming Actions (After Tasks 2–4 Are Built)
+## 2. Manual Steps You Need to Run
 
-- [ ] **Task 2 — Run full CICIDS2017 offline evaluation** (measured local CPU speed: ~803 rows/s with `batch_size=1024`, ~55–65 min for all ~2.83M rows across 8 CSVs; run from the **project root** `C:\Users\anna\projects\ainids` when plugged in — since `matplotlib` is now installed, this generates the CSV, JSON, **and** PNG in one shot):
-  ```powershell
-  cd C:\Users\anna\projects\ainids
-  ids\.venv\Scripts\python.exe phase2\eval_cicids.py --data-path ids\data --output-dir phase2\results
-  ```
-  Outputs: `phase2/results/cicids_predictions.csv`, `phase2/results/cicids_metrics.json`, and `phase2/results/cicids_confusion_matrix.png`.
+### Task 2 — Offline CICIDS2017 Evaluation
+- [ ] Run the full 8-CSV evaluation from `C:\Users\anna\projects\ainids` (~55–65 min on CPU; exact command in [`task2 plan.md`](./task2%20plan.md)) to generate `phase2/results/cicids_predictions.csv`, `cicids_metrics.json`, and `cicids_confusion_matrix.png`.
+- [ ] In your IEEE paper, include the external Hugging Face ML provenance disclosure from [`PHASE2_LOG.md`](./PHASE2_LOG.md#report-notes--methodological-disclosures).
 
-- [ ] **Task 2 — Note ML provenance in your IEEE paper:** Disclose that the pretrained 1D-CNN models (`cnn1d_binary.pth`, `cnn1d_attacks_only.pth`), `scaler.pkl`, `label_encoder_attacks.pkl`, and `ids/app.py` come from an external Hugging Face repository whose exact training specs and train/test split are unknown (do not claim verified unseen test-set performance unless you also know the split).
-- [ ] **Task 3 — Check your PC's current hotspot IP each session** (since it changes across hotspots) and pass it via `--target <ip>` to attack scripts and record it in `phase2/run_log.csv`.
+### Task 3 — Live Attack & Baseline Collection *(after `run_log.csv` and `analyze_live.py` are built)*
+- [ ] Before starting a fresh live test batch, optionally click **Clear All MongoDB Data** in Settings (keeps your user account, settings, and `ids/Outputs/*.csv`).
+- [ ] Check your PC's current hotspot IP each session, pass it via `--target <ip>`, and record it in `phase2/run_log.csv`.
+- [ ] Run all 6 attacks (`PortScan`, `BruteForce`, `HTTP DoS`, `TCP Connection Flood`, `UDP Flood`, `ICMP Flood`) plus at least one `attack = NORMAL` session (30–60 min recommended for false alarms/hour). Use local PC timestamps (`YYYY-MM-DDTHH:MM:SS`) on the same PC running `flow_cat.py`.
+- [ ] Copy completed daily CSVs from `ids/Outputs/` into `phase2/raw/` and treat them as **read-only** (never edit raw CSVs).
+- [ ] Run `phase2/analyze_live.py` against `phase2/raw/` and `phase2/run_log.csv` to produce `phase2/results/live_metrics.csv` and `phase2/results/live_summary.md`.
 
-- [ ] **Task 3 — Collect live attack runs & fill `phase2/run_log.csv`:**
-  - Use timestamp format `YYYY-MM-DDTHH:MM:SS` (local PC clock, matching `ids/Outputs/output-DD-MM-YY.csv`).
-  - Run each of the 6 attacks (`PortScan`, `BruteForce`, `HTTP DoS`, `TCP Connection Flood`, `UDP Flood`, `ICMP Flood`) multiple times if possible, recording `run_id`, `attack`, `attacker_ip`, `target_ip`, `start_time`, `end_time`, `notes`.
-  - Include at least one normal-traffic baseline session with `attack = NORMAL` (recommended: 30–60 min of normal browsing/app use) so false alarms per hour can be measured.
-  - Record start/end times on the **same PC clock** running `flow_cat.py` (avoid clock skew between attacker and defender).
-
-
-- [ ] **Task 3 — Freeze raw flow exports:** Copy the finished daily CSVs from `ids/Outputs/` into `phase2/raw/` and treat them as **read-only** (never edit raw CSVs).
-
-
-- [ ] **Task 3 — Run `phase2/analyze_live.py`** against `phase2/raw/` and `phase2/run_log.csv` to generate `phase2/results/live_metrics.csv` and `phase2/results/live_summary.md`.
-
-- [ ] **Task 4 — Test safely:** Verify attack scripts only target your private lab machine/VM and never run against public IPs or unauthorized networks.
-
----
-
-## 3. Completed Actions
-
-- [x] Provided Task 1–4 requirements (`work to do.txt`).
-- [x] Requested Task 1 execution — completed (`phase2/config.json` and `phase2/SETTINGS.md` created; Python & Node defaults verified).
-- [x] Requested `task2 plan.md`, `task3 plan.md`, `task4 plan.md`, and `user action.md` — created inside `phase2/`.
-- [x] Confirmed ML provenance (external Hugging Face repo; exact training specs/split unknown), `Web Attack` label normalization, terminal-based CICIDS2017 evaluation, dynamic mobile hotspot IPs (private-only guard + `--target`), and to wait before executing Tasks 2–4.
-- [x] Requested Task 2 execution — `phase2/eval_cicids.py` created, parity-verified against `ids/app.py` (0 mismatches), smoke-tested on real CSVs, and `matplotlib` PNG rendering verified.
-- [x] Installed `matplotlib` in `ids\.venv`.
+### Task 4 — Safety Verification *(after safety guard is built)*
+- [ ] Ensure simulation scripts are only ever pointed at your own private test device/VM (never public IPs or unauthorized networks).
