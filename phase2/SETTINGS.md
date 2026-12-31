@@ -186,9 +186,11 @@ Stated description:
 | MongoDB `TrafficLog` via `syncCsvToMongo()` (`backend/src/controllers/trafficController.js`) | **Yes (fixed)** | Reads `attack_type` before `prediction` for the final label, and saves raw `cols["prediction"]` into `cnn_prediction` plus `cols["detection_method"]` into `detection_method`. |
 | Direct behavioral alerts (`receiveAttack`, `receivePortScan`) | **No** | No CNN prediction exists; `cnn_prediction` is stored as `null` and `detection_method` is saved (`"Behavioral Detection"` / `"PortScan Scanner"`). |
 
-### D. Other Evaluation-Relevant Inconsistencies Found
+### D. Other Evaluation-Relevant Inconsistencies *(All Intentionally Left As-Is)*
 
-- **`aiThreshold` range mismatch:** `backend/src/models/Setting.js` allows `50–100`, while `frontend/src/pages/Settings.tsx` slider restricts `50–99` (and the setting is never applied to inference).
-- **Severity mapping mismatch across backend controllers:** `detectionController.js` marks `tcp connection flood`, `syn flood`, and `udp flood` as `Critical` and `icmp flood` as `High`, while `trafficController.js` (`getSeverity`, used during CSV sync) omits those checks and defaults them to `Medium`.
-- **Zero-confidence coercion:** `detectionController.js` uses `confidence || (isAttack ? 0.95 : 0.99)` and `trafficController.js` uses `cols[hMap["confidence"]] || 0.95`, so a legitimate `0` (such as an `UNKNOWN` ML-error row) is silently replaced with `0.95` or `0.99` in MongoDB.
-- **Benign flow downsampling in MongoDB:** `receiveLiveFlow` persists only ~15% of benign flows (`Math.random() < 0.15`), so MongoDB counts are biased toward attacks; **always use the daily CSV exports in `ids/Outputs/` for live evaluation** (Task 3).
+All four items below are accepted as-is for Phase 2 (no code changes needed):
+
+- **`aiThreshold` range mismatch (cosmetic):** `backend/src/models/Setting.js` allows `50–100`, while `frontend/src/pages/Settings.tsx` slider restricts `50–99` (and the setting is never applied to inference).
+- **Severity mapping mismatch across backend controllers (UI-only on CSV re-import):** `detectionController.js` marks `tcp connection flood`, `syn flood`, and `udp flood` as `Critical` and `icmp flood` as `High`, while `trafficController.js` (`getSeverity`, used during CSV sync) omits those checks and defaults them to `Medium`.
+- **Zero-confidence coercion (minor ML-error edge case):** `detectionController.js` uses `confidence || (isAttack ? 0.95 : 0.99)` and `trafficController.js` uses `cols[hMap["confidence"]] || 0.95`, so a legitimate `0` (such as an `UNKNOWN` ML-error row) is replaced with `0.95` or `0.99` in MongoDB. Daily CSV exports preserve `0`.
+- **Benign flow downsampling in MongoDB (intentional 512 MB free-tier safeguard):** `receiveLiveFlow` persists only ~15% of benign flows (`Math.random() < 0.15`), so MongoDB counts are biased toward attacks; **always use the daily CSV exports in `ids/Outputs/` for live evaluation** (Task 3).

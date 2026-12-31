@@ -128,7 +128,7 @@ Chronological record of all Phase 2 configuration, code, tooling, and verificati
 
 - **External ML provenance:** Pretrained weights (`cnn1d_binary.pth`, `cnn1d_attacks_only.pth`), `scaler.pkl`, `label_encoder_attacks.pkl`, and `ids/app.py` come from an external Hugging Face repository without published train/test split indices. Offline CICIDS2017 metrics should be reported as evaluation on the full provided CSVs, not as a verified unseen test split.
 - **Ground-truth source for live evaluation (Task 3):** Always use daily flow CSV exports in `ids/Outputs/` (frozen as read-only copies in `phase2/raw/`), **not** MongoDB (MongoDB downsamples ~85% of benign flows and historically stored duplicate/mismatched records prior to the B1/B2/C fixes).
-- **Pre-existing audit items intentionally kept:** `packet_is_useful()` port pre-filtering, inbound-only `ip.dst == PC_IP` filter, fixed-window alert cooldowns, `B3` (direct behavioral alerts bypassing CNN), `B4` (Stage 1 `argmax` with unenforced UI `aiThreshold`), `B5` (`UNKNOWN` on ML timeout/error), ~15% benign MongoDB downsampling, and `2.0`s ML API timeout.
+- **Pre-existing audit items intentionally kept:** `packet_is_useful()` port pre-filtering, inbound-only `ip.dst == PC_IP` filter, fixed-window alert cooldowns, `B3` (direct behavioral alerts bypassing CNN), `B4` (Stage 1 `argmax` with unenforced UI `aiThreshold`), `B5` (`UNKNOWN` on ML timeout/error), `2.0`s ML API timeout, and all four Section D items (~15% benign MongoDB downsampling for the 512 MB free tier, severity mismatch on CSV re-import, zero-confidence coercion `0 || 0.95`, and cosmetic `aiThreshold` slider range `50–99` vs. `50–100`).
 
 ---
 
