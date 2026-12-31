@@ -65,6 +65,7 @@ Chronological record of all Phase 2 configuration, code, tooling, and verificati
   - Verifies every CSV's 78 numeric columns match `ids/app.py` positionally.
   - Guards against accidentally overwriting raw results (requires `--overwrite`).
   - Includes `--plot-from-metrics <json>` for fast confusion-matrix PNG rendering from saved metrics JSON.
+  - Added per-file atomic checkpointing (`--resume`, `--max-files N`, `--only-file <name>`) writing `<file>.part.csv` → `<file>.csv` + `<file>.done.json` so runs can be split across sittings safely and merged automatically once all CSVs complete (guards against mixing different `--limit-per-file` checkpoints).
 - **Verification:**
   - Confirmed all 8 CSVs in `ids/data/` share identical 79-column UTF-8 schemas (`Destination Port` … `Idle Min`, `Label`) matching `ids/app.py` (`COLS_MATCH_APP_PY: True`).
   - Parity check vs. Flask `ids/app.py` `/predict`: **10/10 sampled rows matched** (0 label/confidence mismatches).

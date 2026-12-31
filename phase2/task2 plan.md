@@ -4,10 +4,18 @@
 
 ## Script & Command
 - **Script:** [`eval_cicids.py`](./eval_cicids.py) (mirrors `CNN1D_Binary`, `CNN1D_Attack`, and `preprocess()` from `ids/app.py` verbatim; `--batch-size 1024`, `--chunk-size 100000`).
-- **Full run command** (from project root `C:\Users\anna\projects\ainids`, ~55–65 min on local CPU at ~803 rows/s):
+- **Full run command** (from project root `C:\Users\anna\projects\ainids`, ~55–65 min total on local CPU at ~803 rows/s):
   ```powershell
   ids\.venv\Scripts\python.exe phase2\eval_cicids.py --data-path ids\data --output-dir phase2\results
   ```
+- **Run in multiple sittings / resume after stopping:**
+  ```powershell
+  # Process 2 unfinished CSVs and stop cleanly:
+  ids\.venv\Scripts\python.exe phase2\eval_cicids.py --data-path ids\data --output-dir phase2\results --resume --max-files 2
+  # Run again later to continue & auto-merge once all 8 files finish:
+  ids\.venv\Scripts\python.exe phase2\eval_cicids.py --data-path ids\data --output-dir phase2\results --resume
+  ```
+  *(Per-file atomic checkpoints live in `phase2/results/checkpoints/`; stopping mid-file leaves only a `.part.csv` that restarts cleanly next time. You can also target specific files with `--only-file <name>`.)*
 - **Re-plot PNG only** (from an existing `cicids_metrics.json`):
   ```powershell
   ids\.venv\Scripts\python.exe phase2\eval_cicids.py --plot-from-metrics phase2\results\cicids_metrics.json --output-dir phase2\results

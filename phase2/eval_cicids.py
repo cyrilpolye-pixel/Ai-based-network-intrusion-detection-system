@@ -18,6 +18,7 @@ Model provenance note:
 import argparse
 import csv
 import json
+import os
 import re
 import sys
 import time
@@ -604,12 +605,59 @@ def parse_args():
         default=None,
         help="Render cicids_confusion_matrix.png directly from an existing cicids_metrics.json without re-running inference.",
     )
+    parser.add_argument(
+        "--resume",
+        action="store_true",
+        help="Resume from completed per-file checkpoints in <output-dir>/checkpoints/ (skip already-finished CSVs).",
+    )
+    parser.add_argument(
+        "--max-files",
+        type=int,
+        default=None,
+        help="Process at most N unfinished CSV files in this run, then stop cleanly with saved checkpoints.",
+    )
+    parser.add_argument(
+        "--only-file",
+        action="append",
+        default=None,
+        help="Process only the specified CSV filename(s) (repeatable). Merges once all CSVs in --data-path finish.",
+    )
     return parser.parse_args()
 
 
 def _has_matplotlib() -> bool:
     import importlib.util
     return importlib.util.find_spec("matplotlib") is not None
+
+
+def _checkpoint_paths(checkpoint_dir: Path, csv_name: str):
+    return (
+        checkpoint_dir / f"{csv_name}.part.csv",
+        checkpoint_dir / f"{csv_name}.csv",
+        checkpoint_dir / f"{csv_name}.done.json",
+    )
+
+
+def _load_valid_checkpoint(checkpoint_dir: Path, csv_name: str, expected_limit):
+    _, done_csv, done_json = _checkpoint_paths(checkpoint_dir, csv_name)
+    if not (done_csv.exists() and done_json.exists()):
+        return None
+    with open(done_json, "r", encoding="utf-8") as f:
+        meta = json.load(f)
+    if meta.get("limit_per_file") != expected_limit:
+        raise ValueError(
+            f"Checkpoint {done_json.name} has limit_per_file={meta.get('limit_per_file')}, "
+            f"which does not match current limit_per_file={expected_limit}. "
+            "Use a different --output-dir or pass --overwrite without --resume."
+        )
+    return meta
+
+
+def _write_json_atomic(path: Path, payload: dict):
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(payload, f, indent=2, ensure_ascii=False)
+    os.replace(tmp, path)
 
 
 def main():
@@ -656,6 +704,8 @@ def main():
     preds_path = args.output_dir / "cicids_predictions.csv"
     metrics_path = args.output_dir / "cicids_metrics.json"
     cm_png_path = args.output_dir / "cicids_confusion_matrix.png"
+    checkpoint_dir = args.output_dir / "checkpoints"
+    checkpoint_dir.mkdir(parents=True, exist_ok=True)
 
     check_paths = [preds_path, metrics_path]
     if not args.no_plot:
@@ -669,6 +719,20 @@ def main():
                 file=sys.stderr,
             )
             sys.exit(2)
+
+    if args.only_file:
+        requested = set(args.only_file)
+        available = {p.name for p in csv_files}
+        unknown = sorted(requested - available)
+        if unknown:
+            print(f"[ERROR] --only-file name(s) not found in {args.data_path}: {unknown}", file=sys.stderr)
+            sys.exit(2)
+    else:
+        requested = None
+
+    if args.max_files is not None and args.max_files < 1:
+        print("[ERROR] --max-files must be >= 1.", file=sys.stderr)
+        sys.exit(2)
 
     matplotlib_ok = (not args.no_plot) and _has_matplotlib()
     if (not args.no_plot) and (not matplotlib_ok):
@@ -690,6 +754,8 @@ def main():
     print("=" * 72)
     print(f"Data path        : {args.data_path}")
     print(f"CSV files found  : {len(csv_files)}")
+    print(f"Checkpoints dir  : {checkpoint_dir}")
+    print(f"Resume mode      : {args.resume} | max_files={args.max_files} | only_file={args.only_file}")
     print(f"Models dir       : {args.models_dir}")
     print(f"Scaler features  : {getattr(scaler, 'n_features_in_', 'unknown')} "
           f"(has feature_names_in_={hasattr(scaler, 'feature_names_in_')})")
@@ -698,19 +764,6 @@ def main():
     if args.limit_per_file is not None:
         print(f"WARNING          : --limit-per-file={args.limit_per_file} (PARTIAL SMOKE TEST ONLY)")
     print("=" * 72)
-
-    normalization_counts = Counter()
-    unmapped_counts = Counter()
-    file_summaries = []
-
-    y_true_mapped = []
-    y_pred_mapped = []
-    bin_true_mapped = []
-    bin_pred_mapped = []
-
-    total_rows = 0
-    mapped_rows = 0
-    unmapped_rows = 0
 
     pred_fields = [
         "source_file",
@@ -726,44 +779,81 @@ def main():
         "pred_confidence",
     ]
 
-    with open(preds_path, "w", newline="", encoding="utf-8") as fout:
-        writer = csv.writer(fout)
-        writer.writerow(pred_fields)
+    newly_processed_files = 0
+    resumed_files = 0
+    checkpoint_metas = {}
 
-        for file_idx, csv_path in enumerate(csv_files, start=1):
-            t_file = time.time()
-            enc = detect_encoding(csv_path)
-            file_rows = 0
-            file_mapped = 0
-            file_unmapped = 0
-            cols_match_expected = None
-            cols_used_sample = None
-            column_mismatch_note = None
-            has_label_col = False
+    for file_idx, csv_path in enumerate(csv_files, start=1):
+        # Check existing checkpoint when resuming (or for files not selected by --only-file)
+        should_check_existing = args.resume or (requested is not None and csv_path.name not in requested)
+        if should_check_existing:
+            try:
+                existing = _load_valid_checkpoint(checkpoint_dir, csv_path.name, args.limit_per_file)
+            except ValueError as err:
+                print(f"[ERROR] {err}", file=sys.stderr)
+                sys.exit(2)
+            if existing is not None:
+                checkpoint_metas[csv_path.name] = existing
+                if args.resume and (requested is None or csv_path.name in requested):
+                    resumed_files += 1
+                    print(
+                        f"\n[{file_idx}/{len(csv_files)}] SKIP (checkpoint complete): {csv_path.name} "
+                        f"({existing['rows']:,} rows)"
+                    )
+                    continue
+                if requested is not None and csv_path.name not in requested:
+                    continue
 
-            read_kwargs = {
-                "encoding": enc,
-                "chunksize": args.chunk_size,
-                "low_memory": False,
-            }
-            if args.limit_per_file is not None:
-                read_kwargs["nrows"] = args.limit_per_file
+        if requested is not None and csv_path.name not in requested:
+            continue
 
-            print(f"\n[{file_idx}/{len(csv_files)}] Processing {csv_path.name} (encoding={enc})...")
+        if args.max_files is not None and newly_processed_files >= args.max_files:
+            print(f"\n[STOP] Reached --max-files={args.max_files} for this run.")
+            continue
+
+        part_csv, done_csv, done_json = _checkpoint_paths(checkpoint_dir, csv_path.name)
+        if part_csv.exists():
+            part_csv.unlink()
+        if not args.resume:
+            if done_csv.exists():
+                done_csv.unlink()
+            if done_json.exists():
+                done_json.unlink()
+
+        t_file = time.time()
+        enc = detect_encoding(csv_path)
+        file_rows = 0
+        file_mapped = 0
+        file_unmapped = 0
+        file_norm_counts = Counter()
+        file_unmapped_counts = Counter()
+        cols_match_expected = None
+        column_mismatch_note = None
+
+        read_kwargs = {
+            "encoding": enc,
+            "chunksize": args.chunk_size,
+            "low_memory": False,
+        }
+        if args.limit_per_file is not None:
+            read_kwargs["nrows"] = args.limit_per_file
+
+        print(f"\n[{file_idx}/{len(csv_files)}] Processing {csv_path.name} (encoding={enc})...")
+
+        with open(part_csv, "w", newline="", encoding="utf-8") as fout:
+            writer = csv.writer(fout)
+            writer.writerow(pred_fields)
 
             reader = pd.read_csv(csv_path, **read_kwargs)
             row_offset = 0
 
             for chunk in reader:
                 chunk.columns = chunk.columns.str.strip()
-                if row_offset == 0:
-                    has_label_col = "Label" in chunk.columns
-                    if not has_label_col:
-                        raise ValueError(f"'Label' column missing in {csv_path}")
+                if row_offset == 0 and "Label" not in chunk.columns:
+                    raise ValueError(f"'Label' column missing in {csv_path}")
 
                 X_scaled, cols_used = preprocess_features(chunk, scaler)
-                if cols_used_sample is None:
-                    cols_used_sample = cols_used
+                if cols_match_expected is None:
                     cols_match_expected = cols_used == EXPECTED_FEATURE_COLUMNS
                     if not cols_match_expected:
                         diffs = [
@@ -771,7 +861,10 @@ def main():
                             for i in range(len(cols_used))
                             if i >= len(EXPECTED_FEATURE_COLUMNS) or cols_used[i] != EXPECTED_FEATURE_COLUMNS[i]
                         ]
-                        column_mismatch_note = f"{len(diffs)} positional differences vs ids/app.py FEATURE_COLUMNS (first 5: {diffs[:5]})"
+                        column_mismatch_note = (
+                            f"{len(diffs)} positional differences vs ids/app.py FEATURE_COLUMNS "
+                            f"(first 5: {diffs[:5]})"
+                        )
                         print(f"  [WARN] Feature column mismatch: {column_mismatch_note}")
 
                 s1_pred, s1_prob_atk, s1_conf, pred_labels, pred_conf = predict_batch(
@@ -783,14 +876,10 @@ def main():
 
                 for i, raw_val in enumerate(raw_labels):
                     raw_str, mapped_str, is_mapped = map_label(
-                        raw_val, exact_classes, canonical_map, normalization_counts, unmapped_counts
+                        raw_val, exact_classes, canonical_map, file_norm_counts, file_unmapped_counts
                     )
                     if is_mapped:
                         b_true = 0 if mapped_str == "BENIGN" else 1
-                        y_true_mapped.append(mapped_str)
-                        y_pred_mapped.append(str(pred_labels[i]))
-                        bin_true_mapped.append(b_true)
-                        bin_pred_mapped.append(int(s1_pred[i]))
                         file_mapped += 1
                     else:
                         b_true = ""
@@ -820,24 +909,107 @@ def main():
                     flush=True,
                 )
 
-            elapsed_file = round(time.time() - t_file, 2)
-            total_rows += file_rows
-            mapped_rows += file_mapped
-            unmapped_rows += file_unmapped
+        elapsed_file = round(time.time() - t_file, 2)
+        os.replace(part_csv, done_csv)
+        meta = {
+            "file": csv_path.name,
+            "encoding": enc,
+            "rows": file_rows,
+            "mapped_rows": file_mapped,
+            "unmapped_rows": file_unmapped,
+            "feature_columns_match_app_py": bool(cols_match_expected),
+            "feature_column_note": column_mismatch_note,
+            "unmapped_label_counts": dict(file_unmapped_counts),
+            "label_normalization_applied": dict(file_norm_counts),
+            "elapsed_seconds": elapsed_file,
+            "limit_per_file": args.limit_per_file,
+            "batch_size": args.batch_size,
+            "completed_at": datetime.now().isoformat(timespec="seconds"),
+        }
+        _write_json_atomic(done_json, meta)
+        checkpoint_metas[csv_path.name] = meta
+        newly_processed_files += 1
+        print(
+            f"  CHECKPOINT SAVED: {csv_path.name} — {file_rows:,} rows "
+            f"(mapped={file_mapped:,}, unmapped={file_unmapped:,}) in {elapsed_file:.2f}s"
+        )
+
+    # Check whether ALL CSV files in --data-path now have completed checkpoints
+    pending_files = [p.name for p in csv_files if p.name not in checkpoint_metas]
+    if pending_files:
+        done_count = len(csv_files) - len(pending_files)
+        print("\n" + "=" * 72)
+        print(f"PARTIAL PROGRESS SAVED: {done_count}/{len(csv_files)} files complete")
+        print("=" * 72)
+        for p in csv_files:
+            tag = "[DONE]   " if p.name in checkpoint_metas else "[PENDING]"
+            print(f"  {tag} {p.name}")
+        print("-" * 72)
+        print("To continue and finish merging final metrics, run again with --resume:")
+        print(
+            f"  ids\\.venv\\Scripts\\python.exe phase2\\eval_cicids.py "
+            f"--data-path {args.data_path} --output-dir {args.output_dir} --resume"
+        )
+        print("=" * 72)
+        return
+
+    # ============================================================
+    # MERGE CHECKPOINTS INTO FINAL cicids_predictions.csv
+    # ============================================================
+    print("\n" + "=" * 72)
+    print(f"All {len(csv_files)} CSV files complete! Merging checkpoints and computing metrics...")
+    print("=" * 72)
+
+    normalization_counts = Counter()
+    unmapped_counts = Counter()
+    file_summaries = []
+    y_true_mapped = []
+    y_pred_mapped = []
+    bin_true_mapped = []
+    bin_pred_mapped = []
+    total_rows = 0
+    mapped_rows = 0
+    unmapped_rows = 0
+
+    merged_part = preds_path.with_suffix(".csv.part")
+    with open(merged_part, "w", newline="", encoding="utf-8") as fout:
+        writer = csv.writer(fout)
+        writer.writerow(pred_fields)
+
+        for csv_path in csv_files:
+            meta = checkpoint_metas[csv_path.name]
+            total_rows += meta["rows"]
+            mapped_rows += meta["mapped_rows"]
+            unmapped_rows += meta["unmapped_rows"]
+            unmapped_counts.update(meta.get("unmapped_label_counts", {}))
+            normalization_counts.update(meta.get("label_normalization_applied", {}))
             file_summaries.append({
-                "file": csv_path.name,
-                "encoding": enc,
-                "rows": file_rows,
-                "mapped_rows": file_mapped,
-                "unmapped_rows": file_unmapped,
-                "feature_columns_match_app_py": bool(cols_match_expected),
-                "feature_column_note": column_mismatch_note,
-                "elapsed_seconds": elapsed_file,
+                "file": meta["file"],
+                "encoding": meta["encoding"],
+                "rows": meta["rows"],
+                "mapped_rows": meta["mapped_rows"],
+                "unmapped_rows": meta["unmapped_rows"],
+                "feature_columns_match_app_py": meta["feature_columns_match_app_py"],
+                "feature_column_note": meta["feature_column_note"],
+                "elapsed_seconds": meta["elapsed_seconds"],
+                "completed_at": meta.get("completed_at"),
             })
-            print(
-                f"  Done: {file_rows:,} rows "
-                f"(mapped={file_mapped:,}, unmapped={file_unmapped:,}) in {elapsed_file:.2f}s"
-            )
+
+            _, done_csv, _ = _checkpoint_paths(checkpoint_dir, csv_path.name)
+            with open(done_csv, "r", newline="", encoding="utf-8") as fin:
+                reader = csv.reader(fin)
+                header = next(reader, None)
+                if header != pred_fields:
+                    raise ValueError(f"Unexpected header in checkpoint {done_csv}: {header}")
+                for row in reader:
+                    writer.writerow(row)
+                    if row[4] == "True":
+                        y_true_mapped.append(row[3])
+                        y_pred_mapped.append(row[9])
+                        bin_true_mapped.append(int(row[5]))
+                        bin_pred_mapped.append(int(row[6]))
+
+    os.replace(merged_part, preds_path)
 
     if mapped_rows == 0:
         print("[ERROR] Zero rows could be mapped to model classes. No metrics computed.", file=sys.stderr)

@@ -16,6 +16,7 @@ Actionable steps and confirmations needed from **you**. Completed engineering hi
 
 ### Task 2 — Offline CICIDS2017 Evaluation
 - [ ] Run the full 8-CSV evaluation from `C:\Users\anna\projects\ainids` (~55–65 min on CPU; exact command in [`task2 plan.md`](./task2%20plan.md)) to generate `phase2/results/cicids_predictions.csv`, `cicids_metrics.json`, and `cicids_confusion_matrix.png`.
+
 - [ ] In your IEEE paper, include the external Hugging Face ML provenance disclosure from [`PHASE2_LOG.md`](./PHASE2_LOG.md#report-notes--methodological-disclosures).
 
 ### Task 3 — Live Attack & Baseline Collection *(after `run_log.csv` and `analyze_live.py` are built)*
